@@ -41,7 +41,20 @@ namespace AgentOffice.Bridge.OfficeJs
                 var state = Broker.Status();
                 state["listening"] = _listener != null;
                 state["error"] = _error ?? "";
-                state["pairingCode"] = _listener == null ? "" : _token;
+                state["setupError"] = "";
+                state["localRegistration"] = false;
+                var setupFile = Path.Combine(Taskpane.HostSettings.DataDirectory, "officejs-installation.json");
+                try
+                {
+                    if (File.Exists(setupFile))
+                    {
+                        var setup = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(setupFile));
+                        object value;
+                        state["localRegistration"] = setup.TryGetValue("registered", out value) && Equals(value, true);
+                        if (setup.TryGetValue("success", out value) && Equals(value, false)) state["setupError"] = Protocol.GetString(setup, "error") ?? "Office.js installation setup did not complete.";
+                    }
+                }
+                catch (Exception) { state["setupError"] = "Office.js installation status could not be read. Repair the installation."; }
                 state["url"] = "https://localhost:" + Port + "/officejs.html";
                 return state;
             }
@@ -51,7 +64,7 @@ namespace AgentOffice.Bridge.OfficeJs
             try
             {
                 var thumbprintFile = Path.Combine(Taskpane.HostSettings.DataDirectory, "officejs-certificate.txt");
-                if (!File.Exists(thumbprintFile)) throw new InvalidOperationException("Office.js HTTPS 설정이 필요합니다. OFFICEJS-SETUP.md를 확인하세요. / HTTPS setup required; see OFFICEJS-SETUP.md.");
+                if (!File.Exists(thumbprintFile)) throw new InvalidOperationException("Office.js 설치 준비가 완료되지 않았습니다. 설치 복구 또는 회사 정책 확인이 필요합니다. / Repair the installation or check company policy.");
                 var thumbprint = File.ReadAllText(thumbprintFile).Trim();
                 using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
                 {
@@ -157,9 +170,11 @@ namespace AgentOffice.Bridge.OfficeJs
                     {
                         var root = Path.GetFullPath(Taskpane.UiLocator.Find());
                         var local = Path.GetFullPath(Path.Combine(root, path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
-                        var allowed = path == "/officejs.html" || path == "/officejs-icon.png" || path.StartsWith("/assets/", StringComparison.Ordinal);
+                        var allowed = path == "/officejs.html" || path == "/officejs-icon.png" ||
+                            (path.StartsWith("/assets/", StringComparison.Ordinal) && local.StartsWith(Path.Combine(root, "assets") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
                         if (!allowed || !local.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(local)) return;
                         output = File.ReadAllBytes(local);
+                        if (path == "/officejs.html") output = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(output).Replace("__DNA_OFFICEJS_BOOTSTRAP__", _token));
                         type = path.EndsWith(".html") ? "text/html; charset=utf-8" : path.EndsWith(".js") ? "text/javascript" : path.EndsWith(".css") ? "text/css" : "image/png";
                     }
                     else return;

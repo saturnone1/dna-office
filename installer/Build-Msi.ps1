@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.5"
+  [string]$ProductVersion = "1.1.6"
 )
 $ErrorActionPreference = "Stop"
 
@@ -43,6 +43,21 @@ if (-not (Test-Path (Join-Path $uiDir "index.html"))) {
 
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
+# Display the setup disclosure together with the repository's actual license.
+$licenseText = (Get-Content -LiteralPath "$repoRoot\installer\Setup-Notice.txt" -Raw) + "`r`n" + (Get-Content -LiteralPath "$repoRoot\LICENSE" -Raw)
+$rtf = [Text.StringBuilder]::new('{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs18 ')
+foreach ($character in $licenseText.ToCharArray()) {
+  $code = [int]$character
+  if ($character -eq "`r") { continue }
+  if ($character -eq "`n") { [void]$rtf.Append('\par '); continue }
+  if ($character -in @('\','{','}')) { [void]$rtf.Append('\').Append($character); continue }
+  if ($code -gt 127) { if ($code -gt 32767) { $code -= 65536 }; [void]$rtf.Append('\u').Append($code).Append('?') }
+  else { [void]$rtf.Append($character) }
+}
+[void]$rtf.Append('}')
+$setupLicense = Join-Path $outDir 'Setup-License.rtf'
+[IO.File]::WriteAllText($setupLicense, $rtf.ToString(), [Text.Encoding]::ASCII)
+
 # Harvest the UI bundle (hashed asset filenames change every build — heat
 # regenerates the component list each time; -gg makes per-build GUIDs, which
 # is safe here because upgrades are full MajorUpgrade remove-then-install).
@@ -52,7 +67,9 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "heat failed ($LASTEXITCODE)" }
 
 & (Join-Path $wixDir "candle.exe") -nologo -arch x86 `
+  -ext WixUIExtension `
   "-dSourceDir=$sourceDir" "-dUiSourceDir=$uiDir" `
+  "-dSetupLicense=$setupLicense" `
   "-dProductVersion=$ProductVersion" "-dIconSource=$iconSource" `
   $wxs $uiWxs -out "$outDir\"
 if ($LASTEXITCODE -ne 0) { throw "candle failed ($LASTEXITCODE)" }
@@ -68,6 +85,7 @@ $msi = Join-Path $outDir "DnAOffice-$ProductVersion.msi"
 #        (settings.json, host.log, WebView2 profile) intentionally survives
 #        anyway (current convention).
 & (Join-Path $wixDir "light.exe") -nologo -sice:ICE61 -sice:ICE91 -sice:ICE38 -sice:ICE64 `
+  -ext WixUIExtension `
   "$outDir\Product.wixobj" "$outDir\UIComponents.wixobj" -out $msi
 if ($LASTEXITCODE -ne 0) { throw "light failed ($LASTEXITCODE)" }
 

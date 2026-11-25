@@ -66,10 +66,15 @@ internal static class OfficeJsRelaySmoke
             var token = (string)server.GetType().GetField("_token", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
             server.GetType().GetMethod("AcceptAsync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(server, new object[] { listener });
             const string host = "localhost:49377", origin = "https://localhost:49377";
-            Check(Send("/officejs.html", null, "", host, origin).Contains("LIG"), "real companion HTML served over TLS");
+            var html = Send("/officejs.html", null, "", host, origin);
+            Check(html.Contains("LIG"), "real companion HTML served over TLS");
+            Check(html.Contains(token) && !html.Contains("__DNA_OFFICEJS_BOOTSTRAP__"), "automatic connection receives this process token");
+            Check(html.Contains("Cache-Control: no-store"), "bootstrap token is never cached");
             Check(Send("/officejs.html?_host_Info=PowerPoint$Win32$16.01", null, "", host, origin).Contains("LIG"), "Office bootstrap query parameters accepted");
             Check(Send("/officejs-icon.png", null, "", host, origin).StartsWith("HTTP/1.1 200"), "LIG icon served");
             Check(Send("/../index.html", null, "", host, origin) == "", "path traversal rejected");
+            Check(Send("/assets/../officejs.html", null, "", host, origin) == "", "assets cannot traverse into bootstrap HTML");
+            Check(Send("/officejs.html", null, "", host, "https://evil.example") == "", "cross-origin bootstrap request rejected");
             Check(Send("/api/connect", "{}", "wrong", host, origin) == "", "wrong pairing token rejected");
             Check(Send("/api/connect", "{}", token, "evil.example", origin) == "", "wrong host rejected");
             Check(Send("/api/connect", "{}", token, host, "https://evil.example") == "", "wrong origin rejected");

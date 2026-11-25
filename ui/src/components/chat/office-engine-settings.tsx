@@ -8,42 +8,49 @@ interface Status {
   connected: boolean
   document: string
   error: string
-  pairingCode: string
+  setupError: string
+  localRegistration: boolean
   stopped: boolean
 }
 const labels = {
   ko: {
     title: "PowerPoint 편집 방식",
     hint: "다음 요청부터 적용됩니다. 작업 중에는 방식이 바뀌지 않습니다.",
-    connect: "Office.js 연결 창에서 아래 코드를 입력하세요.",
+    connect:
+      "PowerPoint에서 ‘DnA Office · Office.js’ 추가 기능을 열면 자동 연결됩니다.",
     document: "연결 문서",
     offline: "연결 대기 중",
     failed: "설정을 저장하지 못했습니다.",
     stopped:
       "실행 상태를 확인할 수 없습니다. 문서를 확인한 후 PowerPoint를 다시 시작하세요.",
-    setup: "최초 설정: 배포 파일의 OFFICEJS-SETUP.md를 확인하세요.",
+    setup:
+      "인증서 준비와 로컬 개발판 등록은 설치 프로그램에서 처리합니다. 연결되지 않으면 OFFICEJS-SETUP.md를 확인하세요.",
   },
   en: {
     title: "PowerPoint editing",
     hint: "Applies to the next request. The route stays fixed during a task.",
-    connect: "Enter this code in the Office.js companion pane.",
+    connect:
+      "Open the DnA Office · Office.js add-in in PowerPoint to connect automatically.",
     document: "Connected document",
     offline: "Waiting for connection",
     failed: "Could not save the setting.",
     stopped:
       "Execution outcome is unknown. Check the document and restart PowerPoint.",
-    setup: "First use: see OFFICEJS-SETUP.md in the package.",
+    setup:
+      "The installer prepares HTTPS and local development registration. If disconnected, see OFFICEJS-SETUP.md.",
   },
   es: {
     title: "Edición de PowerPoint",
     hint: "Se aplica a la próxima solicitud. No cambia durante una tarea.",
-    connect: "Introduzca este código en el panel Office.js.",
+    connect:
+      "Abra el complemento DnA Office · Office.js para conectar automáticamente.",
     document: "Documento conectado",
     offline: "Esperando conexión",
     failed: "No se pudo guardar la configuración.",
     stopped:
       "Resultado desconocido. Revise el documento y reinicie PowerPoint.",
-    setup: "Primera vez: consulte OFFICEJS-SETUP.md.",
+    setup:
+      "El instalador configura HTTPS y el registro de desarrollo local. Si no conecta, consulte OFFICEJS-SETUP.md.",
   },
 }
 
@@ -147,17 +154,13 @@ export function OfficeEngineSettings() {
               {status.error}
             </p>
           )}
-          {status?.listening && !status.stopped && (
-            <>
-              <p>{text.connect}</p>
-              <input
-                aria-label="Office.js pairing code"
-                className="w-full rounded border p-1 font-mono"
-                readOnly
-                value={status.pairingCode}
-                onFocus={(e) => e.target.select()}
-              />
-            </>
+          {!status?.connected && status?.setupError && (
+            <p role="alert" className="text-destructive">
+              {status.setupError}
+            </p>
+          )}
+          {status?.listening && !status.stopped && !status.connected && (
+            <p>{text.connect}</p>
           )}
           <p className="text-muted-foreground">{text.setup}</p>
         </div>

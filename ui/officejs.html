@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DnA Office · Office.js</title>
+    <meta name="dna-officejs-bootstrap" content="__DNA_OFFICEJS_BOOTSTRAP__" />
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
     <style>
       body {
@@ -46,14 +47,7 @@
   <body>
     <h1>LIG · DnA Office</h1>
     <p id="document"></p>
-    <label for="pairing">페어링 코드 / Pairing code</label
-    ><input
-      id="pairing"
-      type="password"
-      autocomplete="off"
-      spellcheck="false"
-      maxlength="64"
-    /><button id="connect" disabled>연결 / Connect</button
+    <button id="connect" disabled>다시 연결 / Reconnect</button
     ><button id="disconnect" disabled>연결 해제 / Disconnect</button>
     <p id="status" role="status">
       PowerPoint 연결 확인 중 / Waiting for PowerPoint…

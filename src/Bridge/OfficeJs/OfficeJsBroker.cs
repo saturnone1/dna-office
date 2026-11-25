@@ -48,7 +48,7 @@ namespace AgentOffice.Bridge.OfficeJs
         {
             lock (_sync)
             {
-                if (!Ready) throw new InvalidOperationException("Office.js 연결 창을 열고 페어링한 후 다시 요청하세요. / Open and pair the Office.js task pane first.");
+                if (!Ready) throw new InvalidOperationException("편집할 문서에서 DnA Office · Office.js 추가 기능을 열면 자동 연결됩니다. / Open the DnA Office · Office.js task pane in the intended document to connect automatically.");
                 name = _name;
                 actions = new HashSet<string>(_actions, StringComparer.Ordinal);
                 return _client;

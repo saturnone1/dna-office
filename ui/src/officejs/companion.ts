@@ -1,7 +1,6 @@
 /// <reference types="office-js" />
 import { capabilities, execute, type Args, type Result } from "./actions"
 
-const input = document.querySelector<HTMLInputElement>("#pairing")!
 const connect = document.querySelector<HTMLButtonElement>("#connect")!
 const disconnect = document.querySelector<HTMLButtonElement>("#disconnect")!
 const status = document.querySelector<HTMLParagraphElement>("#status")!
@@ -97,16 +96,18 @@ async function poll() {
     token = ""
     connect.disabled = false
     disconnect.disabled = true
-    input.disabled = false
     busy = false
   }
 }
-connect.addEventListener("click", async () => {
+async function connectToOffice() {
   if (client || busy) return
-  token = input.value.trim()
+  token =
+    document.querySelector<HTMLMetaElement>(
+      'meta[name="dna-officejs-bootstrap"]'
+    )?.content ?? ""
   if (!/^[a-f0-9]{64}$/.test(token)) {
     status.textContent =
-      "올바른 페어링 코드를 입력하세요. / Enter the full pairing code."
+      "자동 연결 정보를 불러오지 못했습니다. 연결 창을 다시 여세요. / Reopen this pane to refresh its connection."
     return
   }
   connect.disabled = true
@@ -118,8 +119,6 @@ connect.addEventListener("click", async () => {
       actions: capabilities(),
     })
     client = result.client
-    input.value = ""
-    input.disabled = true
     disconnect.disabled = false
     status.textContent = `연결됨 / Connected: ${docName}`
     void poll()
@@ -128,7 +127,8 @@ connect.addEventListener("click", async () => {
     token = ""
     connect.disabled = false
   }
-})
+}
+connect.addEventListener("click", () => void connectToOffice())
 disconnect.addEventListener("click", async () => {
   if (!client || busy) return
   disconnect.disabled = true
@@ -136,7 +136,6 @@ disconnect.addEventListener("click", async () => {
     await request("disconnect", { client })
     client = ""
     token = ""
-    input.disabled = false
     connect.disabled = false
     status.textContent = "연결 해제됨 / Disconnected"
   } catch (error) {
@@ -167,9 +166,9 @@ if (typeof Office === "undefined") {
         docName = "PowerPoint (Office.js)"
       }
       document.querySelector("#document")!.textContent = docName
-      status.textContent =
-        "DnA Office 설정에서 Office.js를 선택한 후 페어링 코드를 입력하세요. / Choose Office.js in DnA Office settings and enter its pairing code."
+      status.textContent = "자동 연결 중 / Connecting automatically…"
       connect.disabled = false
+      void connectToOffice()
     })
     .catch((error: unknown) => {
       status.textContent = `Office.js: ${(error as Error).message}`

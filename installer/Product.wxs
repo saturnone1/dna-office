@@ -48,6 +48,22 @@
     <Icon Id="ProductIcon" SourceFile="$(var.IconSource)" />
     <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
 
+    <!-- The license page discloses per-user localhost trust and DEVELOPMENT registration. -->
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.SetupLicense)" />
+    <Property Id="DNA_OFFICEJS_SETUP" Value="1" Secure="yes" />
+    <!-- Windows PowerShell 5.1: no execution-policy override or Office policy changes. -->
+    <CustomAction Id="PrepareOfficeJs" Directory="INSTALLFOLDER" Execute="immediate" Return="ignore"
+      ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]ui\officejs\Setup-OfficeJs.ps1&quot; -Install -InstallRoot &quot;[INSTALLFOLDER].&quot;" />
+    <CustomAction Id="RemoveOfficeJs" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
+      ExeCommand="&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -File &quot;[INSTALLFOLDER]ui\officejs\Setup-OfficeJs.ps1&quot; -Uninstall -InstallRoot &quot;[INSTALLFOLDER].&quot;" />
+    <InstallExecuteSequence>
+      <!-- COM installation survives a local Office.js setup failure; the UI reports actual readiness. -->
+      <!-- Run after the MSI transaction commits, so failed installation cannot leave newly trusted certificates. -->
+      <Custom Action="PrepareOfficeJs" After="InstallFinalize">DNA_OFFICEJS_SETUP = "1" AND NOT REMOVE~="ALL"</Custom>
+      <Custom Action="RemoveOfficeJs" Before="RemoveFiles">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="DnA Office" Level="1">
       <ComponentRef Id="MainDll" />
       <ComponentRef Id="DeploymentManifest" />

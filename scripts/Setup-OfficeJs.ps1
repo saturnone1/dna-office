@@ -1,11 +1,22 @@
-# Explicit, opt-in HTTPS provisioning. The MSI never runs this script.
+# MSI-integrated local development setup; manual certificate options remain available.
 [CmdletBinding(DefaultParameterSetName='Existing')]
 param(
     [Parameter(Mandatory,ParameterSetName='Existing')][string]$CertificateThumbprint,
     [Parameter(Mandatory,ParameterSetName='Create')][switch]$CreateLocalCertificate,
-    [Parameter(ParameterSetName='Create')][switch]$TrustLocalCertificate
+    [Parameter(ParameterSetName='Create')][switch]$TrustLocalCertificate,
+    [Parameter(Mandatory,ParameterSetName='Install')][switch]$Install,
+    [Parameter(Mandatory,ParameterSetName='Uninstall')][switch]$Uninstall,
+    [Parameter(ParameterSetName='Install')][Parameter(ParameterSetName='Uninstall')][string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'AgentOffice')
 )
 $ErrorActionPreference = 'Stop'
+if ($Install -or $Uninstall) {
+    Import-Module (Join-Path $PSScriptRoot 'OfficeJs-Installation.psm1') -Force
+    $dataDirectory = Join-Path $env:LOCALAPPDATA 'AgentOffice'
+    if ($Uninstall) { Uninstall-OfficeJsLocal $InstallRoot $dataDirectory; exit 0 }
+    $state = Install-OfficeJsLocal $InstallRoot $dataDirectory
+    if (-not $state.success) { Write-Error $state.error; exit 1 }
+    exit 0
+}
 if ($CreateLocalCertificate) {
     $certificate = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\CurrentUser\My' `
         -FriendlyName 'DnA Office localhost HTTPS' -NotAfter (Get-Date).AddYears(1) `
