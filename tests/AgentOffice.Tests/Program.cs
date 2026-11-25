@@ -9,8 +9,9 @@ namespace AgentOffice.Tests
         private static int _passed;
 
         [STAThread]
-        private static int Main()
+        private static int Main(string[] args)
         {
+            if (args.Length == 3 && args[0] == "--settings-writer") return PersistenceTests.SettingsWriter(args[1], int.Parse(args[2]));
             var suites = new Dictionary<string, Action>
             {
                 ["LatexConverter"] = LatexConverterTests.Run,
@@ -20,10 +21,13 @@ namespace AgentOffice.Tests
                 ["Synchronization"] = SynchronizationTests.Run,
                 ["PresentationUi"] = PresentationUiTests.Run,
                 ["OfficeJs"] = OfficeJsTests.Run,
+                ["Persistence"] = PersistenceTests.Run,
+                ["OfficeExecution"] = OfficeExecutionTests.Run,
             };
 
             foreach (var suite in suites)
             {
+                if (args.Length == 2 && args[0] == "--suite" && args[1] != suite.Key) continue;
                 try
                 {
                     suite.Value();

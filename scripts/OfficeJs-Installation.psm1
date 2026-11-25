@@ -60,9 +60,21 @@ function Test-OfficeJsCertificateTrust($Certificate) {
 function Remove-OwnedOfficeJsCertificate([string]$Thumbprint) {
     # Only certificates both recorded as owned and bearing our installer marker.
     $certificate = Get-OfficeJsCertificate $Thumbprint
-    if (-not $certificate -or $certificate.FriendlyName -ne $script:CertificateName) { return }
+    if ($Thumbprint -notmatch '^[0-9a-fA-F]{40}$') { return }
+    if ($certificate -and $certificate.FriendlyName -ne $script:CertificateName) { return }
+    # My may have been removed already (e.g. an interrupted cleanup). The
+    # recorded owned thumbprint must still be removed from Root on retry.
+    Remove-OfficeJsRootCertificate $Thumbprint
+    if ($certificate) { Remove-OfficeJsMyCertificate $Thumbprint }
+}
+function Remove-OfficeJsRootCertificate([string]$Thumbprint) {
     $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root','CurrentUser')
-    try { $store.Open('ReadWrite'); $store.Remove($certificate) } finally { $store.Close() }
+    try {
+        $store.Open('ReadWrite')
+        foreach ($certificate in $store.Certificates.Find('FindByThumbprint', $Thumbprint, $false)) { $store.Remove($certificate) }
+    } finally { $store.Close() }
+}
+function Remove-OfficeJsMyCertificate([string]$Thumbprint) {
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -Force
 }
 function Install-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
@@ -75,6 +87,9 @@ function Install-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
         if ($registered -and -not [string]::Equals($registered, $manifest, [StringComparison]::OrdinalIgnoreCase)) { throw 'A different registration already uses this add-in ID. Existing registration was preserved.' }
         $thumbprintFile = Join-Path $DataDirectory 'officejs-certificate.txt'
         $thumbprint = if (Test-Path -LiteralPath $thumbprintFile) { (Get-Content -LiteralPath $thumbprintFile -Raw).Trim() } else { '' }
+        # A failed trust operation can leave an owned certificate before the
+        # pointer was written. Reuse it instead of generating a new key each repair.
+        if (-not $thumbprint -and $state.certificateOwned) { $thumbprint = $state.certificateThumbprint }
         $certificate = Get-OfficeJsCertificate $thumbprint
         if (-not (Test-OfficeJsCertificate $certificate)) {
             if ($thumbprint -and -not ($state.certificateOwned -and $state.certificateThumbprint -eq $thumbprint)) { throw 'The configured certificate is invalid or expired. An externally managed certificate was not replaced.' }
@@ -84,8 +99,9 @@ function Install-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
             $state.certificateThumbprint = $certificate.Thumbprint
             $state.certificateOwned = $true
             Save-OfficeJsState $DataDirectory $state
+            [IO.File]::WriteAllText($thumbprintFile, $certificate.Thumbprint)
         }
-        if ($state.certificateOwned -and $state.certificateThumbprint -eq $certificate.Thumbprint) { Trust-OfficeJsCertificate $certificate }
+        if (-not (Test-OfficeJsCertificateTrust $certificate) -and $state.certificateOwned -and $state.certificateThumbprint -eq $certificate.Thumbprint) { Trust-OfficeJsCertificate $certificate }
         if (-not (Test-OfficeJsCertificateTrust $certificate)) { throw 'The localhost certificate is not trusted. Certificate trust may be blocked by company policy.' }
         [IO.File]::WriteAllText($thumbprintFile, $certificate.Thumbprint)
         if (-not $registered) {

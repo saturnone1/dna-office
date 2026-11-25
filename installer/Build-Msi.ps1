@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.6"
+  [string]$ProductVersion = "1.1.7"
 )
 $ErrorActionPreference = "Stop"
 
@@ -44,7 +44,7 @@ if (-not (Test-Path (Join-Path $uiDir "index.html"))) {
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
 # Display the setup disclosure together with the repository's actual license.
-$licenseText = (Get-Content -LiteralPath "$repoRoot\installer\Setup-Notice.txt" -Raw) + "`r`n" + (Get-Content -LiteralPath "$repoRoot\LICENSE" -Raw)
+$licenseText = (Get-Content -LiteralPath "$repoRoot\installer\Setup-Notice.txt" -Raw -Encoding UTF8) + "`r`n" + (Get-Content -LiteralPath "$repoRoot\LICENSE" -Raw -Encoding UTF8)
 $rtf = [Text.StringBuilder]::new('{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs18 ')
 foreach ($character in $licenseText.ToCharArray()) {
   $code = [int]$character

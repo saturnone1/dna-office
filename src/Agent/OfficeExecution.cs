@@ -5,13 +5,22 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.IO;
 using AgentOffice.Bridge;
+using AgentOffice.Bridge.OfficeJs;
 
 namespace AgentOffice.Agent
 {
     // Selected once per run. Neither errors nor later settings changes change the route.
     internal sealed class OfficeExecution
     {
-        private readonly bool _officeJs = AppContext.Current == HostApp.PowerPoint && Taskpane.HostSettings.EditEngine == "officejs";
+        private readonly bool _officeJs;
+        private readonly string _settingsError;
+        internal OfficeExecution()
+        {
+            // AgentRunner construction happens before the host's try/finally.
+            // Defer a settings failure until CaptureAsync so RunActive is cleared.
+            try { _officeJs = AppContext.Current == HostApp.PowerPoint && Taskpane.HostSettings.EditEngine == "officejs"; }
+            catch (Exception) { _settingsError = "Could not read the editing mode. No document action was sent. Repair or save the settings before trying again."; }
+        }
         private string _client;
         private HashSet<string> _actions;
         public DocumentTarget Target { get; private set; }
@@ -19,6 +28,7 @@ namespace AgentOffice.Agent
         public string PromptNote { get { return _officeJs ? "\n\nEditing route for this entire run: Office.js. Only the provided tools are available. Never claim COM-only operations or speaker-note access. Use read_slide shape IDs to edit existing text/geometry. Default add_slide layout is blank. Missing tools reflect runtime API support; do not invent calls or suggest that they executed. Never retry an edit after an uncertain result." : ""; } }
         public async Task CaptureAsync(CancellationToken ct)
         {
+            if (_settingsError != null) throw new LlmException(0, _settingsError);
             if (!_officeJs)
             {
                 if (BridgeHost.Current != null) Target = await BridgeHost.Current.CaptureTargetAsync(ct).ConfigureAwait(false);
@@ -89,43 +99,38 @@ namespace AgentOffice.Agent
                     await host.ExecuteActionAsync(action, args, Target, ct).ConfigureAwait(false);
             }
             Dictionary<string, object> result;
+            string pdfPath = null;
             try
             {
                 // This existing helper enumerates theme filenames only; it never touches COM.
                 if (action == "list_themes") return Bridge.PowerPoint.PowerPointActions.ListThemes(null, new BridgeRequest { Params = args });
-                if (action == "insert_picture" && (Protocol.GetString(args, "imageData") ?? "").Length > 12 * 1024 * 1024)
-                    return Protocol.Fail(null, "Picture transfer exceeds the 8 MB image limit.", "INVALID_PARAMS");
                 if (action == "insert_picture" && !string.IsNullOrWhiteSpace(Protocol.GetString(args, "path")))
                 {
                     var path = Protocol.GetString(args, "path");
-                    var info = new FileInfo(path);
-                    if (!info.Exists || info.Length > 8 * 1024 * 1024) return Protocol.Fail(null, "Picture missing or larger than 8 MB.", "INVALID_PARAMS");
-                    var imageBytes = File.ReadAllBytes(path);
-                    using (var stream = new MemoryStream(imageBytes))
-                    using (var image = System.Drawing.Image.FromStream(stream, false, true))
-                    {
-                        if ((long)image.Width * image.Height > 100000000) return Protocol.Fail(null, "Picture dimensions are too large.", "INVALID_PARAMS");
-                    }
                     args = new Dictionary<string, object>(args);
-                    args["imageData"] = Convert.ToBase64String(imageBytes);
+                    args["imageData"] = Convert.ToBase64String(OfficeJsFiles.ReadImage(path));
                     args.Remove("path");
                 }
-                result = await AgentHost.Current.OfficeJs.Broker.ExecuteAsync(_client, action, args, ct).ConfigureAwait(false);
+                else if (action == "insert_picture") OfficeJsFiles.Decode(Protocol.GetString(args, "imageData"));
+                if (action == "export_pdf") pdfPath = OfficeJsFiles.PdfPath(ExportPath.Resolve(Protocol.GetString(args, "path"), Path.GetFileNameWithoutExtension(Target.Name), ".pdf"));
+            }
+            catch (Exception ex) { return Protocol.Fail(null, ex.Message, "INVALID_PARAMS"); }
+            try { result = await AgentHost.Current.OfficeJs.Broker.ExecuteAsync(_client, action, args, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { MustStop = true; return Protocol.Fail(null, ex.Message, "OFFICEJS_CONNECTION_LOST"); }
+            try
+            {
                 if (action == "export_pdf" && Equals(result["status"], "success"))
                 {
                     var payload = (Dictionary<string, object>)result["data"];
-                    var bytes = Convert.FromBase64String((string)payload["pdfBase64"]);
+                    var binary = Protocol.GetString(payload, "pdfBase64");
                     // Do not persist binary document contents in conversation/tool history.
                     payload.Remove("pdfBase64");
-                    var path = ExportPath.Resolve(Protocol.GetString(args, "path"), Path.GetFileNameWithoutExtension(Target.Name), ".pdf");
-                    if (!string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)) return Protocol.Fail(null, "PDF output path must end with .pdf", "INVALID_PARAMS");
-                    if (bytes.Length < 5 || System.Text.Encoding.ASCII.GetString(bytes, 0, 5) != "%PDF-") return Protocol.Fail(null, "Office returned invalid PDF data.", "OFFICEJS_ERROR");
-                    File.WriteAllBytes(path, bytes);
-                    payload["path"] = path;
+                    OfficeJsFiles.SavePdf(pdfPath, binary);
+                    payload["path"] = pdfPath;
                 }
             }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { MustStop = true; return Protocol.Fail(null, ex.Message, "OFFICEJS_CONNECTION_LOST"); }
+            catch (Exception ex) { return Protocol.Fail(null, "PDF could not be saved: " + ex.Message, "EXPORT_FAILED"); }
             object raw, code;
             var data = result.TryGetValue("data", out raw) ? raw as Dictionary<string, object> : null;
             if (data != null && data.TryGetValue("code", out code) &&

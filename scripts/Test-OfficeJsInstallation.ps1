@@ -15,6 +15,7 @@ function Fixture {
         $script:Created = 0
         $script:Trusted = 0
         $script:Removed = @()
+        $script:RootsRemoved = @()
         $script:TrustDenied = $false
         $script:IsTrusted = $false
         function script:Get-OfficeJsRegistration { return $script:Registration }
@@ -29,7 +30,8 @@ function Fixture {
         }
         function script:Trust-OfficeJsCertificate($Certificate) { $script:Trusted++; $script:IsTrusted = -not $script:TrustDenied }
         function script:Test-OfficeJsCertificateTrust($Certificate) { return $script:IsTrusted }
-        function script:Remove-OwnedOfficeJsCertificate([string]$Thumbprint) { $script:Removed += $Thumbprint; $script:Certificates.Remove($Thumbprint) }
+        function script:Remove-OfficeJsRootCertificate([string]$Thumbprint) { $script:RootsRemoved += $Thumbprint }
+        function script:Remove-OfficeJsMyCertificate([string]$Thumbprint) { $script:Removed += $Thumbprint; $script:Certificates.Remove($Thumbprint) }
     }
     return $directory
 }
@@ -75,6 +77,16 @@ $state = Install-OfficeJsLocal $directory $directory
 Assert (-not $state.success) 'trust denial is not reported as ready'
 Assert (-not $state.registered) 'trust denial is not reported as registered'
 Assert ($state.error -match 'not trusted') 'trust failure has actionable diagnostic'
+$again = Install-OfficeJsLocal $directory $directory
+Assert (-not $again.success) 'repeated trust failure remains an explicit failure'
+Assert ((& $module { $script:Created }) -eq 1) 'trust failure repair reuses its owned key'
+& $module { $script:TrustDenied = $false }
+$repaired = Install-OfficeJsLocal $directory $directory
+Assert $repaired.success 'repair recovers after trust is allowed'
+Assert ((& $module { $script:Created }) -eq 1) 'successful repair does not generate another certificate'
+$trustOperations = & $module { $script:Trusted }
+[void](Install-OfficeJsLocal $directory $directory)
+Assert ((& $module { $script:Trusted }) -eq $trustOperations) 'repair does not re-import an already trusted root'
 Uninstall-OfficeJsLocal $directory $directory
 Assert ((& $module { $script:Removed.Count }) -eq 1) 'failed setup retains ownership for cleanup'
 
@@ -89,4 +101,18 @@ $directory = Fixture
 & $module { $script:Registration = 'C:\NewCompanyDeployment\manifest.xml' }
 Uninstall-OfficeJsLocal $directory $directory
 Assert ((& $module { $script:Registration }) -eq 'C:\NewCompanyDeployment\manifest.xml') 'uninstall preserves a later external registration'
+
+$directory = Fixture
+[void](Install-OfficeJsLocal $directory $directory)
+& $module { $script:Certificates.Clear() }
+Uninstall-OfficeJsLocal $directory $directory
+Assert ((& $module { $script:RootsRemoved.Count }) -eq 1) 'owned Root is cleaned even when My was already removed'
+Assert ((& $module { $script:Removed.Count }) -eq 0) 'missing My certificate is not removed again'
+
+$directory = Fixture
+& $module { $script:TrustDenied = $true }
+[void](Install-OfficeJsLocal $directory $directory)
+Remove-Item -LiteralPath "$directory\officejs-certificate.txt"
+[void](Install-OfficeJsLocal $directory $directory)
+Assert ((& $module { $script:Created }) -eq 1) 'missing pointer after failed setup reuses ownership metadata'
 Write-Host "$passed Office.js installation checks passed; certificate and registry stores were mocked."

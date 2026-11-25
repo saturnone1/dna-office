@@ -71,6 +71,36 @@ const box = (a: Args): PowerPoint.ShapeAddOptions => ({
 const textShape = (shape: PowerPoint.Shape) =>
   ["TextBox", "GeometricShape", "Placeholder"].includes(shape.type)
 
+async function loadTextFrames(
+  ctx: PowerPoint.RequestContext,
+  shapes: PowerPoint.Shape[]
+): Promise<Map<PowerPoint.Shape, PowerPoint.TextFrame>> {
+  const frames = new Map<PowerPoint.Shape, PowerPoint.TextFrame>()
+  async function load(batch: PowerPoint.Shape[]): Promise<void> {
+    if (!batch.length) return
+    try {
+      const ranges = batch.map((shape) => {
+        const frame = shape.textFrame
+        frame.textRange.load("text")
+        return frame
+      })
+      await ctx.sync()
+      batch.forEach((shape, i) => frames.set(shape, ranges[i]))
+    } catch (error) {
+      // A picture/media placeholder can have ShapeType.Placeholder without a
+      // text frame. Isolate it rather than losing every text on the slide.
+      // Permission, DRM and other API failures must still propagate unchanged.
+      if ((error as { code?: string }).code !== "InvalidArgument") throw error
+      if (batch.length === 1) return
+      const middle = Math.floor(batch.length / 2)
+      await load(batch.slice(0, middle))
+      await load(batch.slice(middle))
+    }
+  }
+  await load(shapes.filter(textShape))
+  return frames
+}
+
 async function slideFor(
   ctx: PowerPoint.RequestContext,
   a: Args
@@ -89,7 +119,11 @@ async function slideFor(
   await ctx.sync()
   if (!selected.items.length)
     throw new Error("No selected slide; specify slide number")
-  return slides.getItem(selected.items[0].id)
+  // getItem() creates a fresh proxy whose id has not been loaded. Reuse the
+  // loaded collection item (image insertion and duplication both read id).
+  const current = slides.items.find((s) => s.id === selected.items[0].id)
+  if (!current) throw new Error("The selected slide no longer exists")
+  return current
 }
 async function readShapes(
   ctx: PowerPoint.RequestContext,
@@ -99,8 +133,7 @@ async function readShapes(
     "items/id,items/name,items/type,items/left,items/top,items/width,items/height"
   )
   await ctx.sync()
-  for (const shape of shapes.items)
-    if (textShape(shape)) shape.textFrame.textRange.load("text")
+  const frames = await loadTextFrames(ctx, shapes.items)
   const tables = new Map<string, PowerPoint.Table>()
   for (const shape of shapes.items)
     if (supports("1.8") && shape.type === "Table") {
@@ -118,7 +151,8 @@ async function readShapes(
       top: s.top,
       width: s.width,
       height: s.height,
-      text: textShape(s) ? s.textFrame.textRange.text : undefined,
+      text: frames.get(s)?.textRange.text,
+      textUnavailable: textShape(s) && !frames.has(s) ? true : undefined,
       table: table
         ? {
             rows: table.rowCount,
@@ -129,9 +163,9 @@ async function readShapes(
     }
   })
 }
-async function setPlaceholders(
+async function placeholderTargets(
   ctx: PowerPoint.RequestContext,
-  slide: PowerPoint.Slide,
+  slide: Pick<PowerPoint.Slide, "shapes">,
   a: Args
 ) {
   const shapes = slide.shapes.load("items/type")
@@ -158,6 +192,20 @@ async function setPlaceholders(
     )
   const titleText = a.title !== undefined ? string(a, "title", true) : null
   const bodyText = a.body !== undefined ? string(a, "body", true) : null
+  return { title, body, titleText, bodyText }
+}
+async function setPlaceholders(
+  ctx: PowerPoint.RequestContext,
+  slide: PowerPoint.Slide,
+  a: Args,
+  verifyTarget: () => Promise<void>
+) {
+  const { title, body, titleText, bodyText } = await placeholderTargets(
+    ctx,
+    slide,
+    a
+  )
+  await verifyTarget()
   if (title && titleText !== null) title.textFrame.textRange.text = titleText
   if (body && bodyText !== null) body.textFrame.textRange.text = bodyText
 }
@@ -185,6 +233,8 @@ async function documentBytes(type: Office.FileType): Promise<Uint8Array> {
         )
       )
       const bytes = new Uint8Array(slice.data as number[])
+      if (size + bytes.length > 8 * 1024 * 1024)
+        throw new Error("Office.js transfer exceeds the 8 MB in-memory limit")
       chunks.push(bytes)
       size += bytes.length
     }
@@ -196,7 +246,13 @@ async function documentBytes(type: Office.FileType): Promise<Uint8Array> {
     }
     return result
   } finally {
-    await new Promise<void>((resolve) => file.closeAsync(() => resolve()))
+    await new Promise<void>((resolve, reject) =>
+      file.closeAsync((r) =>
+        r.status === Office.AsyncResultStatus.Succeeded
+          ? resolve()
+          : reject(new Error(r.error.message))
+      )
+    )
   }
 }
 function base64(bytes: Uint8Array): string {
@@ -210,9 +266,9 @@ export async function execute(
   a: Args,
   verifyTarget: () => Promise<void>
 ): Promise<Result> {
-  if (!capabilities().includes(action))
-    return fail(`Unsupported Office.js API: ${action}`, "UNSUPPORTED_API")
   try {
+    if (!capabilities().includes(action))
+      return fail(`Unsupported Office.js API: ${action}`, "UNSUPPORTED_API")
     await verifyTarget()
     if (action === "export_pdf") {
       const bytes = await documentBytes(Office.FileType.Pdf)
@@ -227,15 +283,18 @@ export async function execute(
     return await PowerPoint.run(async (ctx) => {
       if (action === "read_presentation_snapshot") {
         const slides = ctx.presentation.slides.load("items/id")
+        const active = supports("1.5")
+          ? ctx.presentation.getSelectedSlides().load("items/id")
+          : null
         await ctx.sync()
         const selected = slides.items.slice(0, 100)
         for (const slide of selected)
           slide.shapes.load("items/id,items/name,items/type")
         await ctx.sync()
-        for (const slide of selected)
-          for (const shape of slide.shapes.items.slice(0, 100))
-            if (textShape(shape)) shape.textFrame.textRange.load("text")
-        await ctx.sync()
+        const frames = await loadTextFrames(
+          ctx,
+          selected.flatMap((slide) => slide.shapes.items.slice(0, 100))
+        )
         const outline = selected.map((slide, i) => ({
           slide: i + 1,
           id: slide.id,
@@ -243,17 +302,20 @@ export async function execute(
             id: s.id,
             name: s.name,
             type: s.type,
-            text: textShape(s)
-              ? s.textFrame.textRange.text.slice(0, 200)
-              : undefined,
+            text: frames.get(s)?.textRange.text.slice(0, 200),
+            textUnavailable: textShape(s) && !frames.has(s) ? true : undefined,
           })),
         }))
+        const currentIndex = active?.items[0]
+          ? slides.items.findIndex((s) => s.id === active.items[0].id)
+          : -1
         return ok("Office.js presentation snapshot", {
-          text: JSON.stringify({
+          text: boundedJson({
             slideCount: slides.items.length,
+            currentSlide: currentIndex >= 0 ? currentIndex + 1 : null,
             slides: outline,
             note: "Speaker notes are not exposed by this Office.js adapter. Shape IDs can be edited using set_shape_text/set_shape_style. Default shape coordinates are points, not slide-relative.",
-          }).slice(0, 50000),
+          }),
         })
       }
       if (action === "add_slide") {
@@ -303,16 +365,18 @@ export async function execute(
           throw new Error(
             `Layout not found. Available layouts: ${layouts.map((l) => l.layout.name).join(", ")}`
           )
-        // On older Office, only blank + explicit textboxes avoids guessing placeholder identity.
-        if (
-          (title !== null || body !== null) &&
-          !supports("1.8") &&
-          layoutName !== "blank"
+        const isBlank = aliases.blank.includes(
+          selected.layout.name.toLowerCase()
         )
+        // On older Office, only blank + explicit textboxes avoids guessing placeholder identity.
+        if ((title !== null || body !== null) && !supports("1.8") && !isBlank)
           return fail(
             "For this layout, add without title/body, read the new slide, then set_shape_text by ID. Blank slides can include title/body textboxes directly.",
             "UNSUPPORTED_API"
           )
+        if (!isBlank && (title !== null || body !== null))
+          await placeholderTargets(ctx, selected.layout, a)
+        const beforeIds = new Set(slides.items.map((s) => s.id))
         await verifyTarget()
         ctx.presentation.slides.add({
           slideMasterId: selected.master,
@@ -321,8 +385,18 @@ export async function execute(
         await ctx.sync()
         slides.load("items/id")
         await ctx.sync()
-        const created = slides.items[slides.items.length - 1]
-        if (layoutName === "blank") {
+        const added = slides.items.filter((s) => !beforeIds.has(s.id))
+        if (
+          added.length !== 1 ||
+          slides.items.length !== beforeIds.size + 1 ||
+          [...beforeIds].some((id) => !slides.items.some((s) => s.id === id))
+        )
+          throw new Error(
+            "Slides changed while adding a slide. Check the document; no title/body was applied."
+          )
+        const created = added[0]
+        await verifyTarget()
+        if (isBlank) {
           if (title !== null)
             created.shapes.addTextBox(title, {
               left: 48,
@@ -338,7 +412,7 @@ export async function execute(
               height: 250,
             })
         } else if (title !== null || body !== null)
-          await setPlaceholders(ctx, created, a)
+          await setPlaceholders(ctx, created, a, verifyTarget)
         if (position !== null) created.moveTo(position - 1)
         await ctx.sync()
         return ok("Added slide", {
@@ -349,7 +423,12 @@ export async function execute(
       const slide = await slideFor(ctx, a)
       if (action === "read_slide")
         return ok("Slide details", {
-          text: JSON.stringify({
+          text: boundedJson({
+            slide:
+              ctx.presentation.slides.items.findIndex(
+                (s) => s.id === slide.id
+              ) + 1,
+            id: slide.id,
             shapes: await readShapes(ctx, slide),
             notes: "Not exposed by Office.js",
           }),
@@ -362,7 +441,8 @@ export async function execute(
           targetSlideId: slide.id,
           formatting: PowerPoint.InsertSlideFormatting.keepSourceFormatting,
         })
-      else if (action === "set_slide_text") await setPlaceholders(ctx, slide, a)
+      else if (action === "set_slide_text")
+        await setPlaceholders(ctx, slide, a, verifyTarget)
       else if (action === "insert_textbox" || action === "insert_shape") {
         const options = box(a)
         const text = string(a, "text", action === "insert_textbox")
@@ -418,7 +498,7 @@ export async function execute(
           if (a.bold !== undefined && typeof a.bold !== "boolean")
             throw new Error("Invalid bold")
           const fill = a.fill === undefined ? null : string(a, "fill", true)
-          if (fill && !/^#[0-9a-f]{6}$/i.test(fill))
+          if (fill !== null && !/^#[0-9a-f]{6}$/i.test(fill))
             throw new Error("Fill must be #RRGGBB")
           if (
             (values.fontSize !== undefined || a.bold !== undefined) &&
@@ -485,37 +565,73 @@ export async function execute(
             "ImageCoercion 1.1 and PowerPointApi 1.5 are required for inline pictures.",
             "UNSUPPORTED_API"
           )
+        // Validate every option before changing the selection.
+        const imageOptions = {
+          coercionType: Office.CoercionType.Image,
+          imageLeft: number(a, "left", 72),
+          imageTop: number(a, "top", 72),
+          ...(a.width === undefined
+            ? {}
+            : { imageWidth: number(a, "width", 1, 1) }),
+          ...(a.height === undefined
+            ? {}
+            : { imageHeight: number(a, "height", 1, 1) }),
+        }
         const ids = ctx.presentation.getSelectedSlides().load("items/id")
         await ctx.sync()
+        const previousIds = ids.items.map((s) => s.id)
+        await verifyTarget()
+        const pictureShapes = slide.shapes.load("items/id")
         ctx.presentation.setSelectedSlides([slide.id])
         await ctx.sync()
-        await verifyTarget()
+        const beforePictures = new Set(pictureShapes.items.map((s) => s.id))
+        let inserted = false
+        let insertionError: unknown
         try {
           await new Promise<void>((resolve, reject) =>
             Office.context.document.setSelectedDataAsync(
               image,
-              {
-                coercionType: Office.CoercionType.Image,
-                imageLeft: number(a, "left", 72),
-                imageTop: number(a, "top", 72),
-                ...(a.width === undefined
-                  ? {}
-                  : { imageWidth: number(a, "width", 1, 1) }),
-                ...(a.height === undefined
-                  ? {}
-                  : { imageHeight: number(a, "height", 1, 1) }),
-              },
+              imageOptions,
               (r) =>
                 r.status === Office.AsyncResultStatus.Succeeded
                   ? resolve()
                   : reject(new Error(r.error.message))
             )
           )
-        } finally {
+          inserted = true
           await verifyTarget()
-          ctx.presentation.setSelectedSlides(ids.items.map((s) => s.id))
+          pictureShapes.load("items/id")
           await ctx.sync()
+          if (
+            pictureShapes.items.filter((s) => !beforePictures.has(s.id))
+              .length !== 1
+          )
+            throw new Error(
+              "Office reported picture insertion, but placement on the requested slide could not be verified. Inspect the document; do not repeat the insertion."
+            )
+        } catch (error) {
+          insertionError = error
         }
+        let restorationError: unknown
+        try {
+          await verifyTarget()
+          // Preserve a selection the user changed while the Common API ran.
+          const current = ctx.presentation.getSelectedSlides().load("items/id")
+          await ctx.sync()
+          if (current.items.length === 1 && current.items[0].id === slide.id) {
+            ctx.presentation.setSelectedSlides(previousIds)
+            await ctx.sync()
+          }
+        } catch (error) {
+          restorationError = error
+        }
+        if (insertionError) throw insertionError
+        if (restorationError && inserted)
+          throw new Error(
+            `Picture was inserted, but selection restoration failed. Do not insert it again. ${(restorationError as Error).message}`,
+            { cause: restorationError }
+          )
+        if (restorationError) throw restorationError
       }
       await ctx.sync()
       return ok(`Office.js: ${action}`)
@@ -533,4 +649,15 @@ export async function execute(
           : "OFFICEJS_EDIT_FAILED"
     )
   }
+}
+
+function boundedJson(value: unknown): string {
+  const json = JSON.stringify(value)
+  if (json.length <= 50000) return json
+  // Keep the wire response bounded and valid JSON, even for very large slides.
+  return JSON.stringify({
+    truncated: true,
+    preview: json.slice(0, 20000),
+    note: "Slide contents exceeded the tool result limit.",
+  })
 }

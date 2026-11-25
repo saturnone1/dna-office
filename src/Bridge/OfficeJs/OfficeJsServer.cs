@@ -19,16 +19,21 @@ namespace AgentOffice.Bridge.OfficeJs
     internal sealed class OfficeJsServer : IDisposable
     {
         public const int Port = 49377;
+        private readonly int _port;
         public readonly OfficeJsBroker Broker = new OfficeJsBroker();
         private readonly object _sync = new object();
         private TcpListener _listener;
         private X509Certificate2 _certificate;
         private readonly SemaphoreSlim _connections = new SemaphoreSlim(8);
+        private readonly HashSet<TcpClient> _clients = new HashSet<TcpClient>();
         private string _error;
         private bool _disposed;
         private readonly string _token;
-        public OfficeJsServer()
+        public OfficeJsServer() : this(Port) { }
+        internal OfficeJsServer(int port)
         {
+            if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+            _port = port;
             var bytes = new byte[32];
             using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
             _token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
@@ -55,7 +60,7 @@ namespace AgentOffice.Bridge.OfficeJs
                     }
                 }
                 catch (Exception) { state["setupError"] = "Office.js installation status could not be read. Repair the installation."; }
-                state["url"] = "https://localhost:" + Port + "/officejs.html";
+                state["url"] = "https://localhost:" + _port + "/officejs.html";
                 return state;
             }
         }
@@ -76,14 +81,19 @@ namespace AgentOffice.Bridge.OfficeJs
                         throw new InvalidOperationException("Office.js localhost certificate is missing or expired.");
                     _certificate = found[0];
                 }
-                var listener = new TcpListener(IPAddress.Loopback, Port);
+                var listener = new TcpListener(IPAddress.Loopback, _port);
                 listener.ExclusiveAddressUse = true;
                 listener.Start(8);
                 _listener = listener;
                 _error = null;
                 Task.Run(() => AcceptAsync(listener));
             }
-            catch (Exception ex) { _error = ex.Message; }
+            catch (Exception ex)
+            {
+                _listener?.Stop(); _listener = null;
+                _certificate?.Dispose(); _certificate = null;
+                _error = ex.Message;
+            }
         }
         private async Task AcceptAsync(TcpListener listener)
         {
@@ -94,6 +104,11 @@ namespace AgentOffice.Bridge.OfficeJs
                 catch (ObjectDisposedException) { return; }
                 catch (SocketException) { return; }
                 if (!_connections.Wait(0)) { client.Dispose(); continue; }
+                lock (_sync)
+                {
+                    if (_disposed) { client.Dispose(); _connections.Release(); return; }
+                    _clients.Add(client);
+                }
                 // HandleAsync always observes its own errors and releases its slot.
                 _ = Task.Run(() => HandleAsync(client));
             }
@@ -128,7 +143,7 @@ namespace AgentOffice.Bridge.OfficeJs
                         if (colon > 0) headers.Add(lines[i].Substring(0, colon), lines[i].Substring(colon + 1).Trim());
                     }
                     string host, origin;
-                    var authority = "localhost:" + Port;
+                    var authority = "localhost:" + _port;
                     if (!headers.TryGetValue("Host", out host) || !string.Equals(host, authority, StringComparison.OrdinalIgnoreCase)) return;
                     if (headers.TryGetValue("Origin", out origin) && origin != "https://" + authority) return;
                     if (headers.ContainsKey("Transfer-Encoding")) return;
@@ -185,7 +200,7 @@ namespace AgentOffice.Bridge.OfficeJs
             }
             catch (Exception ex) when (ex is IOException || ex is SocketException || ex is AuthenticationException || ex is ObjectDisposedException || ex is ArgumentException) { }
             catch (Exception ex) { Log.Info("Office.js request stopped: " + ex.GetType().Name); }
-            finally { _connections.Release(); }
+            finally { lock (_sync) _clients.Remove(client); _connections.Release(); }
         }
         private bool TokenEquals(string value)
         {
@@ -196,7 +211,12 @@ namespace AgentOffice.Bridge.OfficeJs
         }
         public void Dispose()
         {
-            lock (_sync) { _disposed = true; Broker.Dispose(); _listener?.Stop(); _listener = null; }
+            lock (_sync)
+            {
+                _disposed = true; Broker.Dispose(); _listener?.Stop(); _listener = null;
+                foreach (var client in new List<TcpClient>(_clients)) client.Close();
+                _certificate?.Dispose(); _certificate = null;
+            }
         }
     }
 }

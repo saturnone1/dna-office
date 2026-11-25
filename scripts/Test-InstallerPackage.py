@@ -1,6 +1,7 @@
 """Read-only checks of the generated MSI's actual actions, files and license UI."""
 import ctypes as c
 import sys
+import struct
 from pathlib import Path
 
 msi = c.WinDLL('msi')
@@ -39,6 +40,25 @@ def query(sql, count):
     finally:
         msi.MsiCloseHandle(view)
 
+def read_stream(sql):
+    view = c.c_uint()
+    record = c.c_uint()
+    status(msi.MsiDatabaseOpenViewW(database, sql, c.byref(view)))
+    try:
+        status(msi.MsiViewExecute(view, 0))
+        status(msi.MsiViewFetch(view, c.byref(record)))
+        data = bytearray()
+        while True:
+            buffer, size = c.create_string_buffer(65536), c.c_uint(65536)
+            status(msi.MsiRecordReadStream(record, 1, buffer, c.byref(size)))
+            if not size.value:
+                return bytes(data)
+            data.extend(buffer.raw[:size.value])
+    finally:
+        if record.value:
+            msi.MsiCloseHandle(record)
+        msi.MsiCloseHandle(view)
+
 status(msi.MsiOpenDatabaseW(str(Path(sys.argv[1]).resolve()), None, c.byref(database)))
 try:
     actions = {row[0]: row[1:] for row in query('SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`', 4)}
@@ -60,6 +80,19 @@ try:
     license_text = query("SELECT `Text` FROM `Control` WHERE `Dialog_`='WelcomeEulaDlg' AND `Control`='LicenseText'", 1)
     check(bool(license_text) and 'GNU AFFERO GENERAL PUBLIC LICENSE' in license_text[0][0], 'original AGPL license included')
     check('localhost' in license_text[0][0] and 'Marketplace' in license_text[0][0], 'setup changes disclosed in installer UI')
+    check(properties['ARPPRODUCTICON'] == 'ProductIcon', 'installed-app list uses the product icon')
+    icon = read_stream("SELECT `Data` FROM `Icon` WHERE `Name`='ProductIcon'")
+    check(icon == (Path(__file__).resolve().parents[1] / 'src/Resources/agent-office.ico').read_bytes(), 'LIG icon bytes are embedded in the MSI')
+    header = struct.unpack_from('<HHH', icon)
+    sizes = []
+    valid = header == (0, 1, 7)
+    for i in range(header[2]):
+        width, height, _, _, _, _, length, offset = struct.unpack_from('<BBBBHHII', icon, 6 + 16*i)
+        width, height = width or 256, height or 256
+        png = icon[offset:offset+length]
+        valid = valid and png.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack_from('>II', png, 16) == (width, height)
+        sizes.append(width)
+    check(valid and sizes == [16, 24, 32, 48, 64, 128, 256], 'seven valid icon resolutions cover Windows display scaling')
     print(f'{passed} MSI structure checks passed; installation was not executed.')
 finally:
     msi.MsiCloseHandle(database)

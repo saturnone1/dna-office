@@ -1,8 +1,8 @@
-# DnA Office 1.1.6 — Office.js 설치 준비 자동화
+# DnA Office 1.1.7 — Office.js 설치 준비 자동화 및 안정성 수정
 
 ## 사용 순서
 
-1. PowerPoint를 닫고 **DnAOffice-1.1.6.msi**를 설치합니다. 설치 안내에서 현재 사용자용 localhost 인증서 신뢰와 로컬 개발판 등록 내용을 확인합니다. Windows/Office가 신뢰 확인을 표시하면 확인이 필요합니다.
+1. Office 앱을 모두 닫고 **DnAOffice-1.1.7.msi**를 설치합니다. 설치 안내에서 현재 사용자용 localhost 인증서 신뢰와 로컬 개발판 등록 내용을 확인합니다. Windows/Office가 신뢰 확인을 표시하면 확인이 필요합니다.
 2. PowerPoint를 다시 열고 DnA Office 설정에서 **PowerPoint 편집 방식 → Office.js**를 선택합니다.
 3. 편집할 문서에서 PowerPoint의 **추가 기능 → 내 추가 기능**에 있는 **DnA Office · Office.js**를 엽니다. 개발자 추가 기능으로 표시될 수 있습니다. 창이 열리면 자동 연결됩니다. DnA Office 설정의 **연결 문서** 이름을 확인한 뒤 기존 채팅에서 작업합니다.
 

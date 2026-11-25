@@ -43,9 +43,8 @@ namespace AgentOffice.Taskpane
         {
             get
             {
-                object value;
-                var fresh = LoadFresh();
-                return fresh != null && fresh.TryGetValue("editEngine", out value) && Equals(value, "officejs") ? "officejs" : "com";
+                // A failed read must never silently switch Office.js edits to COM.
+                return SettingsStorage.EditEngine(SettingsStorage.Read(SettingsFile));
             }
         }
         public static void SaveEditEngine(string value)
@@ -176,10 +175,7 @@ namespace AgentOffice.Taskpane
         {
             try
             {
-                if (!File.Exists(SettingsFile)) return null;
-                var json = File.ReadAllText(SettingsFile);
-                return new JavaScriptSerializer()
-                    .Deserialize<Dictionary<string, object>>(json);
+                return SettingsStorage.Read(SettingsFile);
             }
             catch (Exception ex)
             {
@@ -193,11 +189,7 @@ namespace AgentOffice.Taskpane
         {
             try
             {
-                var dict = LoadFresh() ?? new Dictionary<string, object>();
-                mutate(dict);
-                Directory.CreateDirectory(DataDirectory);
-                File.WriteAllText(SettingsFile,
-                    new JavaScriptSerializer().Serialize(dict));
+                SettingsStorage.Update(SettingsFile, mutate);
             }
             catch (Exception ex)
             {

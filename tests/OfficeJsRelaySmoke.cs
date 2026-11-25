@@ -19,6 +19,7 @@ internal static class OfficeJsRelaySmoke
     private static X509Certificate2 _certificate;
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static int _passed;
+    private static int _port;
     private static void Check(bool success, string name) { if (!success) throw new Exception(name); _passed++; }
     private static void Field(object obj, string name, object value) { obj.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).SetValue(obj, value); }
     private static object Call(object obj, string name, params object[] args) { return obj.GetType().GetMethod(name).Invoke(obj, args); }
@@ -26,7 +27,7 @@ internal static class OfficeJsRelaySmoke
     {
         using (var client = new TcpClient())
         {
-            client.Connect(IPAddress.Loopback, 49377);
+            client.Connect(IPAddress.Loopback, _port);
             client.ReceiveTimeout = 5000;
             using (var ssl = new SslStream(client.GetStream(), false, (sender, cert, chain, errors) => cert != null && cert.GetCertHashString() == _certificate.Thumbprint))
             {
@@ -59,13 +60,15 @@ internal static class OfficeJsRelaySmoke
             // .NET Framework SChannel needs a temporary key container (no PersistKeySet).
             _certificate = new X509Certificate2(args[1], "", X509KeyStorageFlags.UserKeySet);
             var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
-            server = Activator.CreateInstance(assembly.GetType("AgentOffice.Bridge.OfficeJs.OfficeJsServer"), true);
-            var listener = new TcpListener(IPAddress.Loopback, 49377);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.ExclusiveAddressUse = true; listener.Start();
+            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            server = Activator.CreateInstance(assembly.GetType("AgentOffice.Bridge.OfficeJs.OfficeJsServer"), BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { _port }, null);
             Field(server, "_certificate", _certificate); Field(server, "_listener", listener);
             var token = (string)server.GetType().GetField("_token", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
             server.GetType().GetMethod("AcceptAsync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(server, new object[] { listener });
-            const string host = "localhost:49377", origin = "https://localhost:49377";
+            var host = "localhost:" + _port;
+            var origin = "https://" + host;
             var html = Send("/officejs.html", null, "", host, origin);
             Check(html.Contains("LIG"), "real companion HTML served over TLS");
             Check(html.Contains(token) && !html.Contains("__DNA_OFFICEJS_BOOTSTRAP__"), "automatic connection receives this process token");
@@ -90,6 +93,17 @@ internal static class OfficeJsRelaySmoke
             Body(Send("/api/complete", Json.Serialize(new { client = clientId, id = command["id"], result = new { status = "success", summary = "done" } }), token, host, origin));
             Check(task.Wait(5000) && (string)task.Result["status"] == "success", "HTTP completion reaches native caller");
             Body(Send("/api/disconnect", Json.Serialize(new { client = clientId }), token, host, origin));
+            var sync = server.GetType().GetField("_sync", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
+            var clients = (ICollection<TcpClient>)server.GetType().GetField("_clients", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
+            Check(SpinWait.SpinUntil(() => { lock (sync) return clients.Count == 0; }, 2000), "completed HTTPS connections are released");
+            using (var idle = new TcpClient())
+            {
+                idle.Connect(IPAddress.Loopback, _port);
+                Check(SpinWait.SpinUntil(() => { lock (sync) return clients.Count == 1; }, 2000), "idle TLS handshake is tracked");
+                ((IDisposable)server).Dispose();
+                Check(idle.Client.Poll(2000000, SelectMode.SelectRead), "shutdown closes a pending handshake without waiting for its timeout");
+            }
+            Check((bool)((Dictionary<string, object>)Call(broker, "Status"))["stopped"], "shutdown disarms the execution broker");
             Console.WriteLine(_passed + " Office.js HTTPS integration checks passed; no certificate trust changed.");
             return 0;
         }
