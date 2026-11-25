@@ -60,10 +60,11 @@ internal static class OfficeJsRelaySmoke
             // .NET Framework SChannel needs a temporary key container (no PersistKeySet).
             _certificate = new X509Certificate2(args[1], "", X509KeyStorageFlags.UserKeySet);
             var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
+            var officeHost = args.Length > 2 ? args[2] : "powerpoint";
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.ExclusiveAddressUse = true; listener.Start();
             _port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            server = Activator.CreateInstance(assembly.GetType("AgentOffice.Bridge.OfficeJs.OfficeJsServer"), BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { _port }, null);
+            server = Activator.CreateInstance(assembly.GetType("AgentOffice.Bridge.OfficeJs.OfficeJsServer"), BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { _port, officeHost }, null);
             Field(server, "_certificate", _certificate); Field(server, "_listener", listener);
             var token = (string)server.GetType().GetField("_token", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(server);
             server.GetType().GetMethod("AcceptAsync", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(server, new object[] { listener });
@@ -81,7 +82,8 @@ internal static class OfficeJsRelaySmoke
             Check(Send("/api/connect", "{}", "wrong", host, origin) == "", "wrong pairing token rejected");
             Check(Send("/api/connect", "{}", token, "evil.example", origin) == "", "wrong host rejected");
             Check(Send("/api/connect", "{}", token, host, "https://evil.example") == "", "wrong origin rejected");
-            var connected = Body(Send("/api/connect", Json.Serialize(new { name = "테스트.pptx", actions = new[] { "edit" } }), token, host, origin));
+            Check(Send("/api/connect", Json.Serialize(new { host = officeHost == "excel" ? "word" : "excel", name = "wrong.xlsx", actions = new[] { "edit" } }), token, host, origin).Contains("409 Conflict"), "wrong Office application cannot pair to this relay");
+            var connected = Body(Send("/api/connect", Json.Serialize(new { host = officeHost, name = "테스트.pptx", actions = new[] { "edit" } }), token, host, origin));
             var clientId = (string)connected["client"];
             var broker = server.GetType().GetField("Broker").GetValue(server);
             var task = (Task<Dictionary<string, object>>)Call(broker, "ExecuteAsync", clientId, "edit", new Dictionary<string, object>(), CancellationToken.None, 5000, 5000);

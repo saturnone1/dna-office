@@ -30,6 +30,33 @@ namespace AgentOffice.Tests
             await com.ExecuteAsync("read_slide", new Dictionary<string, object>(), CancellationToken.None);
             Program.Equal("a running COM task ignores later mode changes", 2, BridgeHost.Calls);
 
+            foreach (var app in new[] { HostApp.Excel, HostApp.Word })
+            {
+                AppContext.Current = app;
+                Taskpane.HostSettings.Mode = "officejs";
+                using (var appBroker = new OfficeJsBroker())
+                {
+                    AgentHost.Current = new AgentHost { OfficeJs = new FakeOfficeJs { Broker = appBroker } };
+                    var action = app == HostApp.Excel ? "read_workbook_snapshot" : "read_document_snapshot";
+                    var appClient = appBroker.Connect("paired document", new[] { action });
+                    var route = new OfficeExecution();
+                    await route.CaptureAsync(CancellationToken.None);
+                    Taskpane.HostSettings.Mode = "com";
+                    var request = route.ExecuteAsync(action, new Dictionary<string, object>(), CancellationToken.None);
+                    var queued = (Dictionary<string, object>)appBroker.Poll(appClient);
+                    Program.Equal(app + " uses the paired JS route", action, queued["action"]);
+                    appBroker.Complete(appClient, (string)queued["id"], Protocol.Ok(null, "snapshot"));
+                    await request;
+                    var definitions = new ArrayList();
+                    foreach (var name in new[] { action, "list_themes", "generate_image", "execute_mso" })
+                        definitions.Add(new Dictionary<string, object> { ["function"] = new Dictionary<string, object> { ["name"] = name, ["description"] = "test" } });
+                    Program.Equal(app + " exposes only its supported tools", 1, route.Filter(definitions).Count);
+                    Program.Equal(app + " never touched COM", 2, BridgeHost.Calls);
+                }
+            }
+            AppContext.Current = HostApp.PowerPoint;
+            Taskpane.HostSettings.Mode = "officejs";
+
             using (var broker = new OfficeJsBroker())
             {
                 AgentHost.Current = new AgentHost { OfficeJs = new FakeOfficeJs { Broker = broker } };

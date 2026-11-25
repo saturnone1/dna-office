@@ -27,6 +27,18 @@ namespace AgentOffice.Tests
             try
             {
                 Program.Equal("new settings default to COM", "com", SettingsStorage.EditEngine(null));
+                var legacy = new Dictionary<string, object> { ["editEngine"] = "officejs" };
+                Program.Equal("legacy PPT mode preserved", "officejs", SettingsStorage.EditEngine(legacy, "powerpoint"));
+                Program.Equal("legacy PPT mode cannot opt Excel into JS", "com", SettingsStorage.EditEngine(legacy, "excel"));
+                Program.Equal("legacy PPT mode cannot opt Word into JS", "com", SettingsStorage.EditEngine(legacy, "word"));
+                legacy["editEngines"] = new Dictionary<string, object> { ["excel"] = "officejs", ["powerpoint"] = "com" };
+                Program.Equal("Excel mode is independent", "officejs", SettingsStorage.EditEngine(legacy, "excel"));
+                Program.Equal("per-app PPT mode overrides legacy", "com", SettingsStorage.EditEngine(legacy, "powerpoint"));
+                Program.Equal("missing Word mode stays COM", "com", SettingsStorage.EditEngine(legacy, "word"));
+                legacy["editEngines"] = "broken";
+                try { SettingsStorage.EditEngine(legacy, "excel"); Program.True("broken per-app settings fail closed", false); }
+                catch (InvalidOperationException) { Program.True("broken per-app settings fail closed", true); }
+
                 SettingsStorage.Update(settings, d => { d["editEngine"] = "officejs"; d["unrelated"] = "보존"; d["counter"] = 0; d["confirmChanges"] = false; d["language"] = "ko"; });
                 Program.Equal("Office.js survives an atomic settings write", "officejs", SettingsStorage.EditEngine(SettingsStorage.Read(settings)));
                 string readerError = null;

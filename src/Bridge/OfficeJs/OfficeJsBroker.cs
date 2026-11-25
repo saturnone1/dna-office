@@ -29,10 +29,10 @@ namespace AgentOffice.Bridge.OfficeJs
         {
             lock (_sync)
             {
-                if (_closed || _pending != null) throw new InvalidOperationException("Office.js is busy or stopped. Restart PowerPoint after an unknown outcome.");
+                if (_closed || _pending != null) throw new InvalidOperationException("Office.js is busy or stopped. Restart the Office application after an unknown outcome.");
                 if (Ready) throw new InvalidOperationException("Another Office.js window is connected. Disconnect it first.");
                 _client = Guid.NewGuid().ToString("N");
-                _name = string.IsNullOrWhiteSpace(name) ? "PowerPoint (Office.js)" : name;
+                _name = string.IsNullOrWhiteSpace(name) ? "Office document (Office.js)" : name;
                 _actions = new HashSet<string>(StringComparer.Ordinal);
                 if (actions != null) foreach (var action in actions) if (action is string) _actions.Add((string)action);
                 _seen = Stopwatch.GetTimestamp();
@@ -127,7 +127,7 @@ namespace AgentOffice.Bridge.OfficeJs
                         if (!cmd.Done.Task.IsCompleted)
                         {
                             _closed = true; // disarm permanently: late edits must not race a new run
-                            cmd.Done.TrySetResult(Protocol.Fail(null, "Office.js execution outcome is unknown. Check the document and restart PowerPoint. Do not repeat the edit.", "OFFICEJS_OUTCOME_UNKNOWN"));
+                            cmd.Done.TrySetResult(Protocol.Fail(null, "Office.js execution outcome is unknown. Check the document and restart the Office application. Do not repeat the edit.", "OFFICEJS_OUTCOME_UNKNOWN"));
                         }
                     }
                 }

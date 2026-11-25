@@ -42,5 +42,5 @@ $directory = Join-Path $env:LOCALAPPDATA 'AgentOffice'
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $directory 'officejs-certificate.txt'), $certificate.Thumbprint)
 Write-Host "Configured certificate: $($certificate.Thumbprint)"
-Write-Host 'Choose Office.js in DnA Office settings. Load officejs/manifest.xml through your approved Office add-in catalog.'
+Write-Host 'Choose Office.js in DnA Office settings. Load officejs/manifest.xml (PowerPoint), manifest-excel.xml or manifest-word.xml through your approved Office add-in catalog.'
 if ($CreateLocalCertificate -and -not $TrustLocalCertificate) { Write-Host 'Certificate trust has NOT been added. Have your administrator approve/trust the public certificate before use.' }

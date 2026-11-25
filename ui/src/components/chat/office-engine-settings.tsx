@@ -14,33 +14,33 @@ interface Status {
 }
 const labels = {
   ko: {
-    title: "PowerPoint 편집 방식",
+    title: "Office 편집 방식",
     hint: "다음 요청부터 적용됩니다. 작업 중에는 방식이 바뀌지 않습니다.",
     connect:
-      "PowerPoint에서 ‘DnA Office · Office.js’ 추가 기능을 열면 자동 연결됩니다.",
+      "Office에서 ‘DnA Office · Office.js’ 추가 기능을 열면 자동 연결됩니다.",
     document: "연결 문서",
     offline: "연결 대기 중",
     failed: "설정을 저장하지 못했습니다.",
     stopped:
-      "실행 상태를 확인할 수 없습니다. 문서를 확인한 후 PowerPoint를 다시 시작하세요.",
+      "실행 상태를 확인할 수 없습니다. 문서를 확인한 후 Office를 다시 시작하세요.",
     setup:
       "인증서 준비와 로컬 개발판 등록은 설치 프로그램에서 처리합니다. 연결되지 않으면 OFFICEJS-SETUP.md를 확인하세요.",
   },
   en: {
-    title: "PowerPoint editing",
+    title: "Office editing",
     hint: "Applies to the next request. The route stays fixed during a task.",
     connect:
-      "Open the DnA Office · Office.js add-in in PowerPoint to connect automatically.",
+      "Open the DnA Office · Office.js add-in in Office to connect automatically.",
     document: "Connected document",
     offline: "Waiting for connection",
     failed: "Could not save the setting.",
     stopped:
-      "Execution outcome is unknown. Check the document and restart PowerPoint.",
+      "Execution outcome is unknown. Check the document and restart Office.",
     setup:
       "The installer prepares HTTPS and local development registration. If disconnected, see OFFICEJS-SETUP.md.",
   },
   es: {
-    title: "Edición de PowerPoint",
+    title: "Edición de Office",
     hint: "Se aplica a la próxima solicitud. No cambia durante una tarea.",
     connect:
       "Abra el complemento DnA Office · Office.js para conectar automáticamente.",
@@ -48,7 +48,7 @@ const labels = {
     offline: "Esperando conexión",
     failed: "No se pudo guardar la configuración.",
     stopped:
-      "Resultado desconocido. Revise el documento y reinicie PowerPoint.",
+      "Resultado desconocido. Revise el documento y reinicie Office.",
     setup:
       "El instalador configura HTTPS y el registro de desarrollo local. Si no conecta, consulte OFFICEJS-SETUP.md.",
   },

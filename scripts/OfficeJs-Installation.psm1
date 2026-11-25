@@ -16,20 +16,20 @@ function Save-OfficeJsState([string]$Directory, $State) {
     $path = Join-Path $Directory 'officejs-installation.json'
     $temporary = "$path.$([guid]::NewGuid().ToString('N')).tmp"
     try {
-        [IO.File]::WriteAllText($temporary, ($State | ConvertTo-Json), [Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText($temporary, ($State | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8)
         Move-Item -LiteralPath $temporary -Destination $path -Force
     } finally { if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force } }
 }
-function Get-OfficeJsRegistration {
+function Get-OfficeJsRegistration([string]$Id = $script:AddinId) {
     if (-not (Test-Path -LiteralPath $script:DeveloperKey)) { return $null }
-    return (Get-Item -LiteralPath $script:DeveloperKey).GetValue($script:AddinId, $null)
+    return (Get-Item -LiteralPath $script:DeveloperKey).GetValue($Id, $null)
 }
-function Set-OfficeJsRegistration([string]$Manifest) {
+function Set-OfficeJsRegistration([string]$Manifest, [string]$Id = $script:AddinId) {
     New-Item -Path $script:DeveloperKey -Force | Out-Null
-    New-ItemProperty -LiteralPath $script:DeveloperKey -Name $script:AddinId -Value $Manifest -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $script:DeveloperKey -Name $Id -Value $Manifest -PropertyType String -Force | Out-Null
 }
-function Remove-OfficeJsRegistration {
-    Remove-ItemProperty -LiteralPath $script:DeveloperKey -Name $script:AddinId -ErrorAction Stop
+function Remove-OfficeJsRegistration([string]$Id = $script:AddinId) {
+    Remove-ItemProperty -LiteralPath $script:DeveloperKey -Name $Id -ErrorAction Stop
 }
 function Get-OfficeJsCertificate([string]$Thumbprint) {
     if ($Thumbprint -notmatch '^[0-9a-fA-F]{40}$') { return $null }
@@ -77,12 +77,29 @@ function Remove-OfficeJsRootCertificate([string]$Thumbprint) {
 function Remove-OfficeJsMyCertificate([string]$Thumbprint) {
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$Thumbprint" -Force
 }
+function Get-OfficeJsExtraManifests([string]$InstallRoot) {
+    return @(
+        @{ id = '5507a456-212a-4e17-a16a-91c60448883b'; file = 'manifest-excel.xml'; port = 49378; host = 'Workbook'; api = 'ExcelApi' },
+        @{ id = '6507a456-212a-4e17-a16a-91c60448883b'; file = 'manifest-word.xml'; port = 49379; host = 'Document'; api = 'WordApi' }
+    ) | ForEach-Object {
+        $entry = $_
+        $entry.manifest = [IO.Path]::GetFullPath((Join-Path $InstallRoot ('ui\officejs\' + $entry.file)))
+        [pscustomobject]$entry
+    }
+}
 function Install-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
     $state = Read-OfficeJsState $DataDirectory
     try {
         $manifest = [IO.Path]::GetFullPath((Join-Path $InstallRoot 'ui\officejs\manifest.xml'))
         [xml]$xml = Get-Content -LiteralPath $manifest -Raw
         if ($xml.OfficeApp.Id -ne $script:AddinId -or $xml.OfficeApp.DefaultSettings.SourceLocation.DefaultValue -ne 'https://localhost:49377/officejs.html') { throw 'Unexpected DnA Office manifest.' }
+        $extras = @(Get-OfficeJsExtraManifests $InstallRoot)
+        foreach ($entry in $extras) {
+            [xml]$extraXml = Get-Content -LiteralPath $entry.manifest -Raw
+            if ($extraXml.OfficeApp.Id -ne $entry.id -or $extraXml.OfficeApp.DefaultSettings.SourceLocation.DefaultValue -ne "https://localhost:$($entry.port)/officejs.html" -or $extraXml.OfficeApp.Hosts.Host.Name -ne $entry.host -or $extraXml.OfficeApp.Requirements.Sets.Set.Name -ne $entry.api) { throw 'Unexpected Office host manifest.' }
+            $existing = Get-OfficeJsRegistration $entry.id
+            if ($existing -and -not [string]::Equals($existing, $entry.manifest, [StringComparison]::OrdinalIgnoreCase)) { throw 'A different registration already uses this add-in ID. Existing registration was preserved.' }
+        }
         $registered = Get-OfficeJsRegistration
         if ($registered -and -not [string]::Equals($registered, $manifest, [StringComparison]::OrdinalIgnoreCase)) { throw 'A different registration already uses this add-in ID. Existing registration was preserved.' }
         $thumbprintFile = Join-Path $DataDirectory 'officejs-certificate.txt'
@@ -110,6 +127,18 @@ function Install-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
             Save-OfficeJsState $DataDirectory $state
             Set-OfficeJsRegistration $manifest
         }
+        if (-not $state.PSObject.Properties['registrations']) { $state | Add-Member -NotePropertyName registrations -NotePropertyValue @() }
+        foreach ($entry in $extras) {
+            $existing = Get-OfficeJsRegistration $entry.id
+            $record = @($state.registrations | Where-Object { $_.id -eq $entry.id })
+            if (-not $existing) {
+                $state.registrations = @($state.registrations | Where-Object { $_.id -ne $entry.id }) + @([pscustomobject]@{ id = $entry.id; manifest = $entry.manifest; owned = $true })
+                Save-OfficeJsState $DataDirectory $state
+                Set-OfficeJsRegistration $entry.manifest $entry.id
+            } elseif (-not $record.Count) {
+                $state.registrations += [pscustomobject]@{ id = $entry.id; manifest = $entry.manifest; owned = $false }
+            }
+        }
         $state.manifest = $manifest
         $state.registered = $true
         $state.success = $true
@@ -128,6 +157,11 @@ function Uninstall-OfficeJsLocal([string]$InstallRoot, [string]$DataDirectory) {
     $state = Read-OfficeJsState $DataDirectory
     $expected = [IO.Path]::GetFullPath((Join-Path $InstallRoot 'ui\officejs\manifest.xml'))
     if ($state.registryOwned -and $state.manifest -eq $expected -and (Get-OfficeJsRegistration) -eq $expected) { Remove-OfficeJsRegistration }
+    foreach ($entry in @(Get-OfficeJsExtraManifests $InstallRoot)) {
+        foreach ($record in @($state.registrations | Where-Object { $_.id -eq $entry.id -and $_.owned -and $_.manifest -eq $entry.manifest })) {
+            if ((Get-OfficeJsRegistration $entry.id) -eq $entry.manifest) { Remove-OfficeJsRegistration $entry.id }
+        }
+    }
     if ($state.certificateOwned) {
         Remove-OwnedOfficeJsCertificate $state.certificateThumbprint
         $thumbprintFile = Join-Path $DataDirectory 'officejs-certificate.txt'

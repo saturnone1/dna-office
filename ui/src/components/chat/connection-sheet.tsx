@@ -853,7 +853,7 @@ export const ConnectionSheet = memo(function ConnectionSheet({
               ))}
             </div>
 
-            {isPowerPoint && <OfficeEngineSettings />}
+            <OfficeEngineSettings />
             <Label htmlFor="ui-language" className="mt-2 text-xs">
               {t("settings.language")}
             </Label>

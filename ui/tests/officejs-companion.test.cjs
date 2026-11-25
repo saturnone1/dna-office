@@ -20,7 +20,7 @@ function fixture({ token = 'a'.repeat(64), host = 'PowerPoint', conflict = false
       requests.push({ url, options });
       return { ok: !conflict, async json() { return conflict ? { error: 'Another window is already connected' } : url === '/api/connect' ? { client: 'client-1' } : { command: null }; } };
     },
-  })(name => { assert.equal(name, './actions'); return { capabilities: () => ['read_slide'], execute: async () => { throw Error('Unexpected edit'); } }; }, module, module.exports);
+  })(name => { assert.ok(['./actions', './excel-actions', './word-actions'].includes(name)); return { capabilities: () => [name === './actions' ? 'read_slide' : name === './excel-actions' ? 'read_workbook_snapshot' : 'read_document_snapshot'], execute: async () => { throw Error('Unexpected edit'); } }; }, module, module.exports);
   return { nodes, requests, timers, async flush() { for (let i = 0; i < 20; i++) await Promise.resolve(); } };
 }
 test('opening the actual PowerPoint pane connects using its local bootstrap token, without code entry', async () => {
@@ -36,11 +36,18 @@ test('missing bootstrap never falls back to an unauthenticated connection', asyn
   const f = fixture({ token: '' }); await f.flush();
   assert.equal(f.requests.length, 0); assert.match(f.nodes['#status'].textContent, /Reopen/);
 });
-test('a non-PowerPoint host never attempts automatic pairing', async () => {
-  const f = fixture({ host: 'Excel' }); await f.flush(); assert.equal(f.requests.length, 0);
+test('an unsupported Office host never attempts automatic pairing', async () => {
+  const f = fixture({ host: 'Outlook' }); await f.flush(); assert.equal(f.requests.length, 0);
 });
 test('automatic connection cannot take over another connected window or loop on failure', async () => {
   const f = fixture({ conflict: true }); await f.flush();
   assert.equal(f.requests.length, 1); assert.match(f.nodes['#status'].textContent, /already connected/);
   assert.equal(f.nodes['#connect'].disabled, false);
+});
+
+for (const host of ['Excel', 'Word']) test(`${host} pairs with its own action set and host identity`, async () => {
+  const f = fixture({ host }); await f.flush();
+  const body = JSON.parse(f.requests.find(r => r.url === '/api/connect').options.body);
+  assert.equal(body.host, host.toLowerCase());
+  assert.deepEqual(body.actions, [host === 'Excel' ? 'read_workbook_snapshot' : 'read_document_snapshot']);
 });

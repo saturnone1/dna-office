@@ -39,10 +39,22 @@ namespace AgentOffice.Taskpane
                 return data;
             }
         }
-        internal static string EditEngine(Dictionary<string, object> data)
+        internal static string EditEngine(Dictionary<string, object> data, string app = "powerpoint")
         {
             object value;
-            if (data == null || !data.TryGetValue("editEngine", out value)) return "com";
+            if (data == null) return "com";
+            object raw;
+            if (data.TryGetValue("editEngines", out raw))
+            {
+                var modes = raw as Dictionary<string, object>;
+                if (modes == null) throw new InvalidOperationException("Invalid per-app editing settings.");
+                if (modes.TryGetValue(app, out value))
+                {
+                    if (Equals(value, "com") || Equals(value, "officejs")) return (string)value;
+                    throw new InvalidOperationException("Invalid per-app editing mode.");
+                }
+            }
+            if (app != "powerpoint" || !data.TryGetValue("editEngine", out value)) return "com";
             if (Equals(value, "com") || Equals(value, "officejs")) return (string)value;
             throw new InvalidOperationException("Invalid editing mode in settings. Select COM / VSTO or Office.js again.");
         }

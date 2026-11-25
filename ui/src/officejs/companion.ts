@@ -1,5 +1,11 @@
 /// <reference types="office-js" />
-import { capabilities, execute, type Args, type Result } from "./actions"
+import * as ppt from "./actions"
+import * as excel from "./excel-actions"
+import * as word from "./word-actions"
+import type { Args, Result } from "./actions"
+let adapter: Pick<typeof ppt, "execute" | "capabilities"> = ppt
+let host = "powerpoint"
+let boundDocument: Office.Document | null = null
 
 const connect = document.querySelector<HTMLButtonElement>("#connect")!
 const disconnect = document.querySelector<HTMLButtonElement>("#disconnect")!
@@ -33,7 +39,10 @@ async function request<T>(path: string, body: object): Promise<T> {
   }
 }
 async function identity(): Promise<string> {
-  if (!Office.context.requirements.isSetSupported("PowerPointApi", "1.5"))
+  if (
+    host !== "powerpoint" ||
+    !Office.context.requirements.isSetSupported("PowerPointApi", "1.5")
+  )
     return documentUrl
   return PowerPoint.run(async (ctx) => {
     ctx.presentation.load("id")
@@ -43,6 +52,7 @@ async function identity(): Promise<string> {
 }
 async function verifyTarget() {
   if (
+    Office.context.document !== boundDocument ||
     Office.context.document.url !== documentUrl ||
     (await identity()) !== documentId
   ) {
@@ -65,7 +75,7 @@ async function poll() {
       busy = true
       disconnect.disabled = true
       status.textContent = `실행 중 / Executing: ${command.action}`
-      const result: Result = await execute(
+      const result: Result = await adapter.execute(
         command.action,
         command.args,
         verifyTarget
@@ -112,11 +122,13 @@ async function connectToOffice() {
   }
   connect.disabled = true
   try {
+    boundDocument = Office.context.document
     documentUrl = Office.context.document.url
     documentId = await identity()
     const result = await request<{ client: string }>("connect", {
       name: docName,
-      actions: capabilities(),
+      host,
+      actions: adapter.capabilities(),
     })
     client = result.client
     disconnect.disabled = false
@@ -149,21 +161,35 @@ if (typeof Office === "undefined") {
 } else
   void Office.onReady()
     .then((info) => {
+      const adapters = {
+        PowerPoint: {
+          id: "powerpoint",
+          api: "PowerPointApi",
+          version: "1.4",
+          adapter: ppt,
+        },
+        Excel: { id: "excel", api: "ExcelApi", version: "1.1", adapter: excel },
+        Word: { id: "word", api: "WordApi", version: "1.1", adapter: word },
+      }
+      const entry = adapters[String(info.host) as keyof typeof adapters]
       if (
-        info.host !== Office.HostType.PowerPoint ||
-        !Office.context.requirements.isSetSupported("PowerPointApi", "1.4")
+        !entry ||
+        !Office.context.requirements.isSetSupported(entry.api, entry.version)
       ) {
         status.textContent =
-          "PowerPointApi 1.4 이상이 필요합니다. / PowerPointApi 1.4 or later is required."
+          "지원되지 않는 Office 실행 환경입니다. / Unsupported Office host or API version."
         return
       }
+      host = entry.id
+      adapter = entry.adapter
+      docName = `${info.host} (Office.js)`
       const url = Office.context.document.url
       try {
         docName = url
           ? decodeURIComponent(url.split(/[\\/]/).pop() ?? url)
           : docName
       } catch {
-        docName = "PowerPoint (Office.js)"
+        docName = `${info.host} (Office.js)`
       }
       document.querySelector("#document")!.textContent = docName
       status.textContent = "자동 연결 중 / Connecting automatically…"

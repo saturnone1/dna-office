@@ -23,5 +23,7 @@ if (-not (Test-Path $compiler)) { $compiler = Join-Path $env:WINDIR 'Microsoft.N
 $exe = Join-Path $testDirectory 'RelaySmoke.exe'
 & $compiler /nologo /r:System.Web.Extensions.dll "/out:$exe" (Join-Path $repo 'tests\OfficeJsRelaySmoke.cs')
 if ($LASTEXITCODE -ne 0) { throw 'HTTPS smoke-test compilation failed.' }
-& $exe (Join-Path $repo 'src\bin\Release\AgentOffice.dll') (Join-Path $testDirectory 'localhost.pfx')
-if ($LASTEXITCODE -ne 0) { throw 'HTTPS smoke test failed.' }
+foreach ($officeHost in @('powerpoint', 'excel', 'word')) {
+    & $exe (Join-Path $repo 'src\bin\Release\AgentOffice.dll') (Join-Path $testDirectory 'localhost.pfx') $officeHost
+    if ($LASTEXITCODE -ne 0) { throw "HTTPS smoke test failed: $officeHost" }
+}

@@ -8,9 +8,10 @@ function Assert($Condition, [string]$Name) { if (-not $Condition) { throw $Name 
 function Fixture {
     $directory = Join-Path $repo ('tools\officejs-test\setup-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path "$directory\ui\officejs" -Force | Out-Null
-    Copy-Item "$repo\ui\public\officejs\manifest.xml" "$directory\ui\officejs\manifest.xml"
+    Copy-Item "$repo\ui\public\officejs\manifest*.xml" "$directory\ui\officejs\"
     & $module {
         $script:Registration = $null
+        $script:ExtraRegistrations = @{}
         $script:Certificates = @{}
         $script:Created = 0
         $script:Trusted = 0
@@ -18,9 +19,9 @@ function Fixture {
         $script:RootsRemoved = @()
         $script:TrustDenied = $false
         $script:IsTrusted = $false
-        function script:Get-OfficeJsRegistration { return $script:Registration }
-        function script:Set-OfficeJsRegistration([string]$Manifest) { $script:Registration = $Manifest }
-        function script:Remove-OfficeJsRegistration { $script:Registration = $null }
+        function script:Get-OfficeJsRegistration([string]$Id = $script:AddinId) { if ($Id -eq $script:AddinId) { return $script:Registration }; return $script:ExtraRegistrations[$Id] }
+        function script:Set-OfficeJsRegistration([string]$Manifest, [string]$Id = $script:AddinId) { if ($Id -eq $script:AddinId) { $script:Registration = $Manifest } else { $script:ExtraRegistrations[$Id] = $Manifest } }
+        function script:Remove-OfficeJsRegistration([string]$Id = $script:AddinId) { if ($Id -eq $script:AddinId) { $script:Registration = $null } else { $script:ExtraRegistrations.Remove($Id) } }
         function script:Get-OfficeJsCertificate([string]$Thumbprint) { return $script:Certificates[$Thumbprint] }
         function script:New-OfficeJsCertificate {
             $script:Created++
@@ -115,4 +116,49 @@ $directory = Fixture
 Remove-Item -LiteralPath "$directory\officejs-certificate.txt"
 [void](Install-OfficeJsLocal $directory $directory)
 Assert ((& $module { $script:Created }) -eq 1) 'missing pointer after failed setup reuses ownership metadata'
+
+$directory = Fixture
+$state = Install-OfficeJsLocal $directory $directory
+Assert ($state.registrations.Count -eq 2) 'Excel and Word ownership recorded independently'
+Assert ((& $module { $script:ExtraRegistrations.Count }) -eq 2) 'all three hosts registered'
+[void](Install-OfficeJsLocal $directory $directory)
+Assert ((& $module { $script:ExtraRegistrations.Count }) -eq 2) 'multi-host repair is idempotent'
+Uninstall-OfficeJsLocal $directory $directory
+Assert ((& $module { $script:ExtraRegistrations.Count }) -eq 0) 'both extra registrations removed on uninstall'
+
+$directory = Fixture
+& $module { $script:ExtraRegistrations['5507a456-212a-4e17-a16a-91c60448883b'] = 'C:\Managed\excel.xml' }
+$state = Install-OfficeJsLocal $directory $directory
+Assert (-not $state.success) 'Excel registration collision prevents partial setup'
+Assert ((& $module { $script:Created }) -eq 0) 'extra host collision checked before creating a certificate'
+Assert (-not (& $module { $script:Registration })) 'collision does not register PowerPoint first'
+
+$directory = Fixture
+& $module { param($dir) $script:ExtraRegistrations['6507a456-212a-4e17-a16a-91c60448883b'] = "$dir\ui\officejs\manifest-word.xml" } $directory
+$state = Install-OfficeJsLocal $directory $directory
+Assert $state.success 'matching external Word registration can coexist'
+Uninstall-OfficeJsLocal $directory $directory
+Assert ((& $module { $script:ExtraRegistrations.ContainsKey('6507a456-212a-4e17-a16a-91c60448883b') })) 'matching external Word registration ownership is preserved'
+
+$directory = Fixture
+Remove-Item -LiteralPath "$directory\ui\officejs\manifest-word.xml"
+$state = Install-OfficeJsLocal $directory $directory
+Assert (-not $state.success) 'missing Word manifest fails explicitly'
+Assert ((& $module { $script:Created }) -eq 0) 'missing manifest detected before certificate changes'
+
+$directory = Fixture
+& $module {
+    function script:Set-OfficeJsRegistration([string]$Manifest, [string]$Id = $script:AddinId) {
+        if ($Id -eq '6507a456-212a-4e17-a16a-91c60448883b') { throw 'simulated registry write failure' }
+        if ($Id -eq $script:AddinId) { $script:Registration = $Manifest } else { $script:ExtraRegistrations[$Id] = $Manifest }
+    }
+}
+$state = Install-OfficeJsLocal $directory $directory
+Assert (-not $state.success) 'partial registry failure is never reported ready'
+Assert ($state.registrations.Count -eq 2) 'ownership is saved before each attempted registry write'
+Uninstall-OfficeJsLocal $directory $directory
+Assert (-not (& $module { $script:Registration })) 'partial setup PowerPoint registration cleaned'
+Assert ((& $module { $script:ExtraRegistrations.Count }) -eq 0) 'partial setup Excel registration cleaned'
+Assert ((& $module { $script:Removed.Count }) -eq 1) 'partial setup owned certificate cleaned'
+
 Write-Host "$passed Office.js installation checks passed; certificate and registry stores were mocked."

@@ -211,7 +211,7 @@ async function setPlaceholders(
 }
 
 // Official Common API, in memory only. Permission/DRM errors are propagated unchanged.
-async function documentBytes(type: Office.FileType): Promise<Uint8Array> {
+export async function documentBytes(type: Office.FileType): Promise<Uint8Array> {
   const file = await new Promise<Office.File>((resolve, reject) =>
     Office.context.document.getFileAsync(type, { sliceSize: 65536 }, (r) =>
       r.status === Office.AsyncResultStatus.Succeeded
@@ -255,7 +255,7 @@ async function documentBytes(type: Office.FileType): Promise<Uint8Array> {
     )
   }
 }
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   let text = ""
   for (let i = 0; i < bytes.length; i += 8192)
     text += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -651,7 +651,7 @@ export async function execute(
   }
 }
 
-function boundedJson(value: unknown): string {
+export function boundedJson(value: unknown): string {
   const json = JSON.stringify(value)
   if (json.length <= 50000) return json
   // Keep the wire response bounded and valid JSON, even for very large slides.

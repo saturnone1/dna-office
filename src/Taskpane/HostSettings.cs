@@ -44,13 +44,21 @@ namespace AgentOffice.Taskpane
             get
             {
                 // A failed read must never silently switch Office.js edits to COM.
-                return SettingsStorage.EditEngine(SettingsStorage.Read(SettingsFile));
+                return SettingsStorage.EditEngine(SettingsStorage.Read(SettingsFile), AppContext.CurrentId);
             }
         }
         public static void SaveEditEngine(string value)
         {
             if (value != "com" && value != "officejs") throw new ArgumentException("Invalid edit engine.");
-            SaveMutate(dict => dict["editEngine"] = value);
+            SaveMutate(dict => {
+                object raw;
+                var modes = dict.TryGetValue("editEngines", out raw) ? raw as Dictionary<string, object> : null;
+                if (raw != null && modes == null) throw new InvalidOperationException("Invalid per-app editing settings.");
+                if (modes == null) modes = new Dictionary<string, object>();
+                modes[AppContext.CurrentId] = value;
+                dict["editEngines"] = modes;
+                if (AppContext.CurrentId == "powerpoint") dict["editEngine"] = value;
+            });
         }
 
 /// <summary>Optional export target folder (settings.json "exportDir" key).</summary>

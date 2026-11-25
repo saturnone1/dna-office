@@ -20,6 +20,7 @@ namespace AgentOffice.Bridge.OfficeJs
     {
         public const int Port = 49377;
         private readonly int _port;
+        private readonly string _host;
         public readonly OfficeJsBroker Broker = new OfficeJsBroker();
         private readonly object _sync = new object();
         private TcpListener _listener;
@@ -29,11 +30,13 @@ namespace AgentOffice.Bridge.OfficeJs
         private string _error;
         private bool _disposed;
         private readonly string _token;
-        public OfficeJsServer() : this(Port) { }
-        internal OfficeJsServer(int port)
+        public OfficeJsServer() : this(AppContext.Current == HostApp.Excel ? 49378 : AppContext.Current == HostApp.Word ? 49379 : Port, AppContext.CurrentId) { }
+        internal OfficeJsServer(int port) : this(port, "powerpoint") { }
+        internal OfficeJsServer(int port, string host)
         {
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
             _port = port;
+            _host = host;
             var bytes = new byte[32];
             using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
             _token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
@@ -56,6 +59,18 @@ namespace AgentOffice.Bridge.OfficeJs
                         var setup = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(setupFile));
                         object value;
                         state["localRegistration"] = setup.TryGetValue("registered", out value) && Equals(value, true);
+                        if (_host != "powerpoint")
+                        {
+                            state["localRegistration"] = false;
+                            object entries;
+                            var expectedId = _host == "excel" ? "5507a456-212a-4e17-a16a-91c60448883b" : "6507a456-212a-4e17-a16a-91c60448883b";
+                            if (setup.TryGetValue("registrations", out entries) && entries is IEnumerable)
+                                foreach (var entry in (IEnumerable)entries)
+                                {
+                                    var record = entry as Dictionary<string, object>;
+                                    if (record != null && Protocol.GetString(record, "id") == expectedId && Equals(setup["registered"], true)) state["localRegistration"] = true;
+                                }
+                        }
                         if (setup.TryGetValue("success", out value) && Equals(value, false)) state["setupError"] = Protocol.GetString(setup, "error") ?? "Office.js installation setup did not complete.";
                     }
                 }
@@ -171,7 +186,10 @@ namespace AgentOffice.Bridge.OfficeJs
                             var p = json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body));
                             var id = Protocol.GetString(p, "client");
                             object response;
-                            if (path == "/api/connect") response = new { client = Broker.Connect(Protocol.GetString(p, "name"), p["actions"] as IEnumerable) };
+                            if (path == "/api/connect") {
+                                if (Protocol.GetString(p, "host") != _host) throw new InvalidOperationException("Office host mismatch. Open this add-in in the matching application.");
+                                response = new { client = Broker.Connect(Protocol.GetString(p, "name"), p["actions"] as IEnumerable) };
+                            }
                             else if (path == "/api/poll") response = new { command = Broker.Poll(id) };
                             else if (path == "/api/complete") { Broker.Complete(id, Protocol.GetString(p, "id"), p["result"] as Dictionary<string, object>); response = new { ok = true }; }
                             else if (path == "/api/disconnect") { Broker.Disconnect(id); response = new { ok = true }; }

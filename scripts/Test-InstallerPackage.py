@@ -77,6 +77,8 @@ try:
     check(properties['DNA_OFFICEJS_SETUP'] == '1', 'setup enabled by default')
     files = [row[0].split('|')[-1] for row in query('SELECT `FileName` FROM `File`', 1)]
     check('OfficeJs-Installation.psm1' in files and 'Setup-OfficeJs.ps1' in files, 'setup code packaged')
+    check(all(name in files for name in ['manifest.xml', 'manifest-excel.xml', 'manifest-word.xml']), 'all three Office host manifests packaged')
+    check(properties['ProductVersion'] == '1.1.8', 'expected new package version')
     license_text = query("SELECT `Text` FROM `Control` WHERE `Dialog_`='WelcomeEulaDlg' AND `Control`='LicenseText'", 1)
     check(bool(license_text) and 'GNU AFFERO GENERAL PUBLIC LICENSE' in license_text[0][0], 'original AGPL license included')
     check('localhost' in license_text[0][0] and 'Marketplace' in license_text[0][0], 'setup changes disclosed in installer UI')

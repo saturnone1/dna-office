@@ -18,14 +18,14 @@ namespace AgentOffice.Agent
         {
             // AgentRunner construction happens before the host's try/finally.
             // Defer a settings failure until CaptureAsync so RunActive is cleared.
-            try { _officeJs = AppContext.Current == HostApp.PowerPoint && Taskpane.HostSettings.EditEngine == "officejs"; }
+            try { _officeJs = Taskpane.HostSettings.EditEngine == "officejs"; }
             catch (Exception) { _settingsError = "Could not read the editing mode. No document action was sent. Repair or save the settings before trying again."; }
         }
         private string _client;
         private HashSet<string> _actions;
         public DocumentTarget Target { get; private set; }
         public bool MustStop { get; private set; }
-        public string PromptNote { get { return _officeJs ? "\n\nEditing route for this entire run: Office.js. Only the provided tools are available. Never claim COM-only operations or speaker-note access. Use read_slide shape IDs to edit existing text/geometry. Default add_slide layout is blank. Missing tools reflect runtime API support; do not invent calls or suggest that they executed. Never retry an edit after an uncertain result." : ""; } }
+        public string PromptNote { get { return _officeJs ? "\n\nEditing route for this entire run: Office.js. Only the provided tools are available. Never claim COM-only operations. Use only the advertised actions and their runtime-supported parameters. Missing tools reflect runtime API support; do not invent calls or suggest that they executed. Never retry an edit after an uncertain result." : ""; } }
         public async Task CaptureAsync(CancellationToken ct)
         {
             if (_settingsError != null) throw new LlmException(0, _settingsError);
@@ -53,7 +53,7 @@ namespace AgentOffice.Agent
             {
                 var function = (Dictionary<string, object>)tool["function"];
                 var name = (string)function["name"];
-                if (_actions.Contains(name) || name == "generate_image" || name == "list_themes")
+                if (_actions.Contains(name) || (AppContext.Current == HostApp.PowerPoint && (name == "generate_image" || name == "list_themes")))
                 {
                     // Never mutate cached COM definitions or describe unsupported COM semantics.
                     var copy = new Dictionary<string, object>(function);
@@ -61,7 +61,12 @@ namespace AgentOffice.Agent
                     if (name == "add_slide") copy["description"] = "Append a slide. Default layout is blank, with optional title/body TEXTBOXES. Other layouts use the exact layout name (aliases title/titleAndContent/titleOnly/sectionHeader/twoContent supported). If title/body placeholders or a specific position are unsupported, omit those parameters, read the new slide and use set_shape_text by ID.";
                     if (name == "insert_picture") copy["description"] = "Insert a picture using the Office Common API, from a generated image or explicit image file path. asBackground requires PowerPointApi 1.10 and returns UNSUPPORTED_API on older runtimes. Optional coordinates and dimensions are points.";
                     if (name == "list_themes") copy["description"] = "List local .thmx file names. This does not apply a theme; Office.js theme application is unavailable.";
-                    if (name == "insert_textbox" || name == "insert_shape" || name == "insert_table") copy["description"] = ((string)copy["description"]) + " Office.js defaults: left 72, top 120, width 480, height 140 points. Supply explicit dimensions for other placements.";
+                    if (AppContext.Current == HostApp.PowerPoint && (name == "insert_textbox" || name == "insert_shape" || name == "insert_table")) copy["description"] = ((string)copy["description"]) + " Office.js defaults: left 72, top 120, width 480, height 140 points. Supply explicit dimensions for other placements.";
+                    if (AppContext.Current == HostApp.Word && name == "insert_table") copy["description"] = "Insert a table at the document end or BEFORE the current selection (selection text is preserved). Optional data must match rows and cols exactly.";
+                    if (AppContext.Current == HostApp.Word && (name == "apply_style" || name == "insert_text")) copy["description"] = ((string)copy["description"]) + " Office.js built-in styles: Normal, Title, Subtitle, Quote, Heading1 through Heading9. Styled text requires WordApi 1.3.";
+                    if (AppContext.Current == HostApp.Excel && name == "capture_range") copy["description"] = "Capture rendered cells as a PNG (does not include floating shapes or embedded pictures). Supply a local A1 rectangle or selection:true; default used-range preview is capped at 80 rows and 30 columns.";
+                    if (AppContext.Current == HostApp.Excel && name == "export_pdf") copy["description"] = "Export the whole workbook to PDF. Sheet-only export is unavailable through Office.js; omit sheet.";
+                    if (AppContext.Current == HostApp.Excel && name == "read_range") copy["description"] = "Read cells, formulas and formats in one local A1 rectangle, at most 20000 cells. When range is omitted, return a used-range preview capped at 80 rows and 30 columns.";
                     result.Add(new Dictionary<string, object> { ["type"] = "function", ["function"] = copy });
                 }
             }

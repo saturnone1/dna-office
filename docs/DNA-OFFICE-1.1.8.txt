@@ -1,0 +1,20 @@
+DnA Office 1.1.8 (2026-11-26)
+
+Excel 및 Word Office.js 편집 선택 경로를 추가했습니다.
+설정의 Office 편집 방식에서 COM / VSTO 또는 Office.js를 선택합니다.
+기존 PowerPoint 편집 방식은 보존하며 Excel·Word는 기본 COM입니다.
+MSI는 세 앱의 추가 기능을 각각 로컬 개발용으로 등록합니다.
+앱별 포트를 분리하고 연결한 문서에만 실행합니다. 자동 COM 전환은 없습니다.
+설치된 앱 아이콘과 LIG / DnA Office UI는 기존 변경을 유지합니다.
+
+설치: Office 앱을 닫고 DnAOffice-1.1.8.msi 실행 후 Office를 다시 엽니다.
+Office.js 선택 시 해당 문서의 내 추가 기능에서 DnA Office · Office.js를 엽니다.
+설치 정책·인증서 신뢰가 차단되면 회사 담당자의 승인된 배포가 필요합니다.
+
+원본 DRM 해제·일반 파일 재저장·정책 우회 코드는 추가하지 않았습니다.
+Office/Fasoo가 API를 거부하면 작업을 멈춥니다.
+회사 Office 2024/365 및 Fasoo 실기 검증은 미완료입니다.
+자동 테스트 통과는 버그가 전혀 없다는 보장이 아닙니다.
+
+원본 LICENSE(AGPLv3) 및 전체 수정 소스 ZIP을 함께 제공합니다.
+상세 내용: OFFICEJS-SETUP.md, OFFICEJS-BUG-REVIEW-1.1.8.md
