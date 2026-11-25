@@ -15,7 +15,7 @@ import type {
   SseToolProgress,
   SseToolStarted,
 } from "@/types/sse"
-import { translate } from "@/i18n"
+import { translate, useI18nStore } from "@/i18n"
 
 // ---------------------------------------------------------------------------
 // Recognised event names (guards against gateway future additions)
@@ -227,6 +227,7 @@ async function _runStream(
       headers,
       body: JSON.stringify({
         message,
+        response_language: useI18nStore.getState().language,
         ...(systemMessage ? { system_message: systemMessage } : {}),
       }),
       signal,

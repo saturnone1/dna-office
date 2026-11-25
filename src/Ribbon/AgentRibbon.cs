@@ -51,23 +51,9 @@ namespace AgentOffice.Ribbon
 /// <summary>Branded button image.</summary>
         public stdole.IPictureDisp GetImage(Microsoft.Office.Core.IRibbonControl control)
         {
-            var resource = IsOfficeDarkTheme()
-                ? "AgentOffice.Resources.AgentOffice-32-light.png"
-                : "AgentOffice.Resources.AgentOffice-32.png";
-            var asm = typeof(AgentRibbon).Assembly;
-            using (var stream = asm.GetManifestResourceStream(resource))
+            using (var bitmap = RibbonMark.Create(IsOfficeDarkTheme()))
             {
-                if (stream == null) return null;
-                using (var raw = new Bitmap(stream))
-                // Office renders palette-indexed bitmaps as scattered pixels — normalize to 32bpp ARGB.
-                using (var bmp = new Bitmap(raw.Width, raw.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
-                {
-                    using (var g = Graphics.FromImage(bmp))
-                    {
-                        g.DrawImageUnscaled(raw, 0, 0);
-                    }
-                    return PictureDispConverter.ToIPictureDisp(bmp);
-                }
+                return PictureDispConverter.ToIPictureDisp(bitmap);
             }
         }
 

@@ -18,6 +18,7 @@ namespace AgentOffice.Tests
                 ["CfHtml"] = CfHtmlTests.Run,
                 ["Agent"] = AgentTests.Run,
                 ["Synchronization"] = SynchronizationTests.Run,
+                ["PresentationUi"] = PresentationUiTests.Run,
             };
 
             foreach (var suite in suites)

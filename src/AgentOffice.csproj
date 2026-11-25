@@ -188,6 +188,7 @@
     <Compile Include="Bridge\Math\CfHtml.cs" />
     <Compile Include="Agent\AgentHost.cs" />
     <Compile Include="Agent\AgentPrompt.cs" />
+    <Compile Include="Agent\ResponseLanguage.cs" />
     <Compile Include="Agent\ImageDefaults.cs" />
     <Compile Include="Agent\ToolPolicy.cs" />
     <Compile Include="Agent\ImageGeneration.cs" />
@@ -208,6 +209,7 @@
     <Compile Include="Agent\Storage\Sqlite.cs" />
     <Compile Include="Agent\Tools\BridgeToolset.cs" />
     <Compile Include="Ribbon\AgentRibbon.cs" />
+    <Compile Include="Ribbon\RibbonMark.cs" />
     <Compile Include="Taskpane\AgentTaskpaneControl.cs" />
     <Compile Include="Taskpane\UiLocator.cs" />
     <Compile Include="Taskpane\HostSettings.cs" />

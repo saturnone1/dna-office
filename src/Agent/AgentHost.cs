@@ -179,8 +179,9 @@ namespace AgentOffice.Agent
             {
                 // ---- Parse + persist the incoming turn ----
                 object messageContent;
-                string ephemeralSystem;
-                ParseChatBody(bodyJson, out messageContent, out ephemeralSystem);
+                string ephemeralSystem, responseLanguage;
+                ParseChatBody(bodyJson, out messageContent, out ephemeralSystem, out responseLanguage);
+                runner.UiLanguage = responseLanguage;
 
                 AgentMessage userMessage;
                 lock (session.Sync)
@@ -271,10 +272,11 @@ namespace AgentOffice.Agent
 
 /// <summary>Body: { message: string | ChatMessagePart[], system_message?</summary>
         private static void ParseChatBody(
-            string bodyJson, out object messageContent, out string ephemeralSystem)
+            string bodyJson, out object messageContent, out string ephemeralSystem, out string responseLanguage)
         {
             messageContent = null;
             ephemeralSystem = null;
+            responseLanguage = null;
 
             Dictionary<string, object> body = null;
             try
@@ -290,6 +292,7 @@ namespace AgentOffice.Agent
                 return;
             }
 
+            responseLanguage = GetStringOrNull(body, "response_language");
             object messageRaw;
             if (body.TryGetValue("message", out messageRaw))
             {

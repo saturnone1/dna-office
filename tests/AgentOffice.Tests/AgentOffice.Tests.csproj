@@ -18,6 +18,7 @@
     <Reference Include="System.Core" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
   </ItemGroup>
   <ItemGroup>
     <!-- Host-independent sources, compiled directly into the test runner. -->
@@ -38,6 +39,9 @@
     <Compile Include="..\..\src\Bridge\DocumentTarget.cs" Link="Src\DocumentTarget.cs" />
     <Compile Include="..\..\src\Bridge\Protocol\Protocol.cs" Link="Src\Protocol.cs" />
     <Compile Include="SynchronizationTests.cs" />
+    <Compile Include="..\..\src\Agent\ResponseLanguage.cs" Link="Src\ResponseLanguage.cs" />
+    <Compile Include="..\..\src\Ribbon\RibbonMark.cs" Link="Src\RibbonMark.cs" />
+    <Compile Include="PresentationUiTests.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>
