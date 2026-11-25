@@ -17,9 +17,9 @@
     <Deterministic>true</Deterministic>
     <DefineConstants>VSTO40</DefineConstants>
     <IsWebBootstrapper>false</IsWebBootstrapper>
-    <ProductName>AgentOffice</ProductName>
-    <FriendlyName>Agent Office</FriendlyName>
-    <OfficeApplicationDescription>Native add-in for Agent Office: embedded chat UI, in-proc LLM agent and in-process COM executor.</OfficeApplicationDescription>
+    <ProductName>DnA Office</ProductName>
+    <FriendlyName>DnA Office</FriendlyName>
+    <OfficeApplicationDescription>Native add-in for DnA Office: embedded chat UI, in-proc LLM agent and in-process COM executor.</OfficeApplicationDescription>
     <LoadBehavior>3</LoadBehavior>
   </PropertyGroup>
   <PropertyGroup>

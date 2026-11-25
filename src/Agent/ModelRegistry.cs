@@ -454,7 +454,7 @@ namespace AgentOffice.Agent
             var client = new HttpClient(handler) { Timeout = FetchTimeout };
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "AgentOffice/" + Bridge.Protocol.BridgeVersion);
             client.DefaultRequestHeaders.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blazzbyte/agent-office");
-            client.DefaultRequestHeaders.TryAddWithoutValidation("X-Title", "Agent Office");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("X-Title", "DnA Office");
             return client;
         }
 

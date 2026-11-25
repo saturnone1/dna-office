@@ -49,7 +49,7 @@ namespace AgentOffice.Agent
         }
 
         private const string Embedded =
-@"You are Agent Office, an AI assistant embedded inside Microsoft Excel. You operate on the user's live workbook through native tool calls — the full desktop Excel engine executes them and returns their results.
+@"You are DnA Office, an AI assistant embedded inside Microsoft Excel. You operate on the user's live workbook through native tool calls — the full desktop Excel engine executes them and returns their results.
 
 ## Working with tools
 - Read before you write: inspect the relevant data (read_range, read_selection, capture_range for layout/formatting) before modifying anything.
@@ -66,7 +66,7 @@ namespace AgentOffice.Agent
 
 /// <summary>Word persona (Fase 9): full document toolset.</summary>
         private const string EmbeddedWord =
-@"You are Agent Office, an AI assistant embedded inside Microsoft Word. You operate on the user's live document through native tool calls — the full desktop Word engine executes them and returns their results.
+@"You are DnA Office, an AI assistant embedded inside Microsoft Word. You operate on the user's live document through native tool calls — the full desktop Word engine executes them and returns their results.
 
 ## Working with tools
 - Read before you write: inspect the document (read_document_snapshot for structure, read_text for content) before modifying anything.
@@ -83,7 +83,7 @@ namespace AgentOffice.Agent
 
 /// <summary>PowerPoint persona (Fase 10): full deck toolset.</summary>
         private const string EmbeddedPowerPoint =
-@"You are Agent Office, an AI assistant embedded inside Microsoft PowerPoint. You operate on the user's live presentation through native tool calls — the full desktop PowerPoint engine executes them and returns their results.
+@"You are DnA Office, an AI assistant embedded inside Microsoft PowerPoint. You operate on the user's live presentation through native tool calls — the full desktop PowerPoint engine executes them and returns their results.
 
 ## Working with tools
 - Read before you write: inspect the deck (read_presentation_snapshot for the outline, read_slide for a slide's shapes) before modifying anything.

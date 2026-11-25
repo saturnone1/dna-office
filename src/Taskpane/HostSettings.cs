@@ -18,7 +18,7 @@ namespace AgentOffice.Taskpane
         private static readonly Lazy<Dictionary<string, object>> Values =
             new Lazy<Dictionary<string, object>>(LoadFresh);
 
-/// <summary>Whether the chat taskpane was visible when Excel last closed (toggled via the Agent Office ribbon button or the pane's.</summary>
+/// <summary>Whether the chat taskpane was visible when Excel last closed (toggled via the DnA Office ribbon button or the pane's.</summary>
         public static bool PaneVisible
         {
             get

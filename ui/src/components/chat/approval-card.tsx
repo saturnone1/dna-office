@@ -67,7 +67,7 @@ export const ApprovalCard = memo(function ApprovalCard(): React.JSX.Element | nu
         <Button
           type="button"
           size="sm"
-          className="h-7 flex-1 text-xs"
+          className="h-auto min-h-7 flex-1 whitespace-normal text-xs"
           disabled={sending}
           onClick={() => decide("approve")}
         >
@@ -77,7 +77,7 @@ export const ApprovalCard = memo(function ApprovalCard(): React.JSX.Element | nu
           type="button"
           size="sm"
           variant="outline"
-          className="h-7 flex-1 text-xs"
+          className="h-auto min-h-7 flex-1 whitespace-normal text-xs"
           disabled={sending}
           onClick={() => decide("approve_all")}
         >
@@ -87,7 +87,7 @@ export const ApprovalCard = memo(function ApprovalCard(): React.JSX.Element | nu
           type="button"
           size="sm"
           variant="outline"
-          className="h-7 flex-1 text-xs"
+          className="h-auto min-h-7 flex-1 whitespace-normal text-xs"
           disabled={sending}
           onClick={() => decide("reject")}
         >

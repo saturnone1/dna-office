@@ -5,7 +5,7 @@ using System.Text;
 
 namespace AgentOffice.Agent
 {
-/// <summary>LLM provider configuration — the ONLY provider Agent Office speaks to: any OpenAI-compatible chat-completions endpoint.</summary>
+/// <summary>LLM provider configuration — the ONLY provider DnA Office speaks to: any OpenAI-compatible chat-completions endpoint.</summary>
     internal static class ProviderSettings
     {
         public const string DefaultBaseUrl = "https://api.openai.com/v1";

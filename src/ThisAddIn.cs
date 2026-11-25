@@ -2,7 +2,7 @@ using System;
 
 namespace AgentOffice
 {
-/// <summary>VSTO entry point for Agent Office.</summary>
+/// <summary>VSTO entry point for DnA Office.</summary>
     public partial class ThisAddIn
     {
         private Bridge.BridgeHost _host;
@@ -55,7 +55,7 @@ namespace AgentOffice
             catch (Exception ex)
             {
                 // Never crash Excel because of the agent — log and stay disabled.
-                Bridge.Log.Error("Agent Office in-proc agent failed to start", ex);
+                Bridge.Log.Error("DnA Office in-proc agent failed to start", ex);
             }
 
             try
@@ -66,13 +66,13 @@ namespace AgentOffice
             catch (Exception ex)
             {
                 // Never crash Excel because of the bridge — log and stay disabled.
-                Bridge.Log.Error("Agent Office failed to start", ex);
+                Bridge.Log.Error("DnA Office failed to start", ex);
             }
 
             try
             {
                 _taskpaneControl = new Taskpane.AgentTaskpaneControl();
-                _taskPane = CustomTaskPanes.Add(_taskpaneControl, "Agent Office");
+                _taskPane = CustomTaskPanes.Add(_taskpaneControl, "DnA Office");
                 _taskPane.DockPosition =
                     Microsoft.Office.Core.MsoCTPDockPosition.msoCTPDockPositionRight;
                 _taskPane.Width = 420;
@@ -84,7 +84,7 @@ namespace AgentOffice
             catch (Exception ex)
             {
                 // The add-in still works headless (bridge) if the taskpane fails.
-                Bridge.Log.Error("Agent Office taskpane failed to be created", ex);
+                Bridge.Log.Error("DnA Office taskpane failed to be created", ex);
             }
         }
 

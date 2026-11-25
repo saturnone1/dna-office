@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from "lucide-react"
 import { useT, type MessageKey } from "@/i18n"
+import { MissileIcon } from "./missile-icon"
 import { useConnectionStore, selectHostApp } from "@/store/connection.store"
 
 // ---------------------------------------------------------------------------
@@ -89,7 +90,7 @@ export const ChatEmptyState = memo(function ChatEmptyState({
       >
         <div className="absolute inset-0 rounded-full bg-primary/15" />
         <span className="absolute inset-0 flex items-center justify-center text-2xl font-extrabold tracking-tighter text-primary">
-          H
+          <MissileIcon size={30} />
         </span>
       </div>
 

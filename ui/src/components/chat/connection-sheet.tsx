@@ -798,12 +798,11 @@ export const ConnectionSheet = memo(function ConnectionSheet({
               <Label htmlFor="confirm-changes" className="text-xs">
                 {t("settings.confirmChanges")}
               </Label>
-              <Switch
-                id="confirm-changes"
-                size="sm"
-                checked={confirmChanges}
+              <Select
+                value={confirmChanges ? "ask" : "always"}
                 disabled={savingConfirmation}
-                onCheckedChange={(value) => {
+                onValueChange={(mode) => {
+                  const value = mode === "ask"
                   setSavingConfirmation(true)
                   setSaveError(null)
                   void saveConfirmChanges(value).then((ok) => {
@@ -812,7 +811,15 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                   }).catch(() => setSaveError("settings.saveError"))
                     .finally(() => setSavingConfirmation(false))
                 }}
-              />
+              >
+                <SelectTrigger id="confirm-changes" className="h-8 w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="ask">{t("settings.confirmChanges.ask")}</SelectItem>
+                  <SelectItem value="always">{t("settings.confirmChanges.always")}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <p className="m-0 mb-2 text-[0.625rem] leading-snug text-muted-foreground">
               {t("settings.confirmChanges.hint")}
@@ -864,6 +871,9 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                 </SelectItem>
                 <SelectItem value="es" className="text-xs">
                   Español
+                </SelectItem>
+                <SelectItem value="ko" className="text-xs">
+                  한국어
                 </SelectItem>
               </SelectContent>
             </Select>

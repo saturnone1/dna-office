@@ -7,9 +7,10 @@ import { messages } from "./messages/messages"
 import { settings } from "./messages/settings"
 import { shell } from "./messages/shell"
 import { system } from "./messages/system"
+import { ko } from "./messages/ko"
 
 // ---------------------------------------------------------------------------
-// i18n — built-in English/Spanish dictionaries plus optional overrides from
+// i18n — built-in English/Spanish/Korean dictionaries plus optional overrides from
 // settings.json ("language", "translations"); unknown keys fall back to English.
 // ---------------------------------------------------------------------------
 
@@ -24,12 +25,13 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
   : never
 
 export type MessageKey = keyof UnionToIntersection<Area["en"]> & string
-export type Language = "en" | "es"
-export const LANGUAGES: readonly Language[] = ["en", "es"]
+export type Language = "en" | "es" | "ko"
+export const LANGUAGES: readonly Language[] = ["en", "es", "ko"]
 
 const dictionaries: Record<Language, Record<string, string>> = {
   en: Object.assign({}, ...areas.map((a) => a.en)),
   es: Object.assign({}, ...areas.map((a) => a.es)),
+  ko,
 }
 
 /** "es-ES" → "es"; anything unsupported → null. */

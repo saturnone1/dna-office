@@ -9,7 +9,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace AgentOffice.Taskpane
 {
-/// <summary>Taskpane content: the Agent Office chat UI (built React app) hosted in WebView2.</summary>
+/// <summary>Taskpane content: the DnA Office chat UI (built React app) hosted in WebView2.</summary>
     public sealed class AgentTaskpaneControl : UserControl
     {
         internal const string VirtualHost = "app.agentoffice.local";
@@ -27,7 +27,7 @@ namespace AgentOffice.Taskpane
             {
                 Dock = DockStyle.Fill,
                 TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
-                Text = "Agent Office is starting…",
+                Text = "DnA Office is starting…",
             };
             Controls.Add(_webView);
             Controls.Add(_fallback);
@@ -71,7 +71,7 @@ namespace AgentOffice.Taskpane
 
                 var uiDir = UiLocator.Find();
                 if (!File.Exists(Path.Combine(uiDir, "index.html")))
-                    throw new FileNotFoundException("Agent Office UI not found at " + uiDir);
+                    throw new FileNotFoundException("DnA Office UI not found at " + uiDir);
 
                 // NOTE: no SetVirtualHostNameToFolderMapping — requests to a
                 // folder-mapped origin are resolved locally and never fire
@@ -121,8 +121,8 @@ namespace AgentOffice.Taskpane
             }
             catch (Exception ex)
             {
-                Bridge.Log.Error("Agent Office taskpane failed to initialize", ex);
-                _fallback.Text = "Agent Office failed to start.\r\nSee host.log for details.";
+                Bridge.Log.Error("DnA Office taskpane failed to initialize", ex);
+                _fallback.Text = "DnA Office failed to start.\r\nSee host.log for details.";
             }
         }
 

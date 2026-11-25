@@ -130,7 +130,7 @@ namespace AgentOffice.Bridge
             Current = this;
 
             Log.Info(
-                "Agent Office host v" + Protocol.BridgeVersion +
+                "DnA Office host v" + Protocol.BridgeVersion +
                 " ready in-process (pid " + Process.GetCurrentProcess().Id +
                 ", " + AppContext.CurrentId + " " + _appVersion + ", " +
                 ActionNames.Length + " actions)");
@@ -230,7 +230,7 @@ namespace AgentOffice.Bridge
                 // Ignore.
             }
 
-            Log.Info("Agent Office host stopped (pid " + Process.GetCurrentProcess().Id + ")");
+            Log.Info("DnA Office host stopped (pid " + Process.GetCurrentProcess().Id + ")");
         }
     }
 }

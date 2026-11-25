@@ -102,7 +102,7 @@ namespace AgentOffice.Agent
         void OnReasoningDelta(string delta);
     }
 
-/// <summary>OpenAI-compatible streaming chat client — the single provider flavor Agent Office supports.</summary>
+/// <summary>OpenAI-compatible streaming chat client — the single provider flavor DnA Office supports.</summary>
     internal sealed class LlmClient
     {
         private static readonly HttpClient Client = new HttpClient(new HttpClientHandler
@@ -175,7 +175,7 @@ namespace AgentOffice.Agent
 
                 request.Headers.TryAddWithoutValidation("User-Agent", "AgentOffice/" + Bridge.Protocol.BridgeVersion);
                 request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blazzbyte/agent-office");
-                request.Headers.TryAddWithoutValidation("X-Title", "Agent Office");
+                request.Headers.TryAddWithoutValidation("X-Title", "DnA Office");
 
                 request.Content = new StringContent(
                     Json.Serialize(requestBody), Encoding.UTF8, "application/json");

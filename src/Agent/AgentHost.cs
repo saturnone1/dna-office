@@ -28,7 +28,7 @@ namespace AgentOffice.Agent
             Current = this;
             ModelRegistry.Warmup(); // background models.dev fetch (non-blocking)
             Bridge.Log.Info(
-                "Agent Office in-proc agent ready (provider " +
+                "DnA Office in-proc agent ready (provider " +
                 (ProviderSettings.Configured
                     ? "configured, model " + ProviderSettings.Model
                     : "NOT configured") +

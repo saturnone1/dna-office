@@ -27,7 +27,7 @@ namespace AgentOffice.Agent
         {
             Client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "AgentOffice/" + Bridge.Protocol.BridgeVersion);
             Client.DefaultRequestHeaders.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blazzbyte/agent-office");
-            Client.DefaultRequestHeaders.TryAddWithoutValidation("X-Title", "Agent Office");
+            Client.DefaultRequestHeaders.TryAddWithoutValidation("X-Title", "DnA Office");
         }
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer

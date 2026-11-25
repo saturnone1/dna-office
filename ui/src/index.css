@@ -8,9 +8,9 @@
 
 @theme inline {
   --font-sans: "Manrope Variable", "Manrope", -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, sans-serif;
+    "Segoe UI", Roboto, "Malgun Gothic", sans-serif;
   --font-heading: "Manrope Variable", "Manrope", -apple-system,
-    BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    BlinkMacSystemFont, "Segoe UI", Roboto, "Malgun Gothic", sans-serif;
   --font-mono: "Fira Code Variable", "Fira Code", "SF Mono", Menlo, Consolas,
     monospace;
 
@@ -67,19 +67,19 @@
   --card-foreground: oklch(0.22 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.22 0 0);
-  --primary: oklch(0.55 0.18 285);
+  --primary: #163f70;
   --primary-foreground: oklch(1 0 0);
   --secondary: oklch(0.96 0 0);
   --secondary-foreground: oklch(0.22 0 0);
   --muted: oklch(0.96 0 0);
   --muted-foreground: oklch(0.55 0 0);
-  --accent: oklch(0.95 0.03 285);
-  --accent-foreground: oklch(0.35 0.05 285);
+  --accent: #edf3f9;
+  --accent-foreground: #163f70;
   --destructive: oklch(0.65 0.22 25);
   --border: oklch(0 0 0 / 8%);
   --input: oklch(0 0 0 / 12%);
-  --ring: oklch(0.55 0.18 285);
-  --chart-1: oklch(0.6 0.18 285);
+  --ring: #2b6fae;
+  --chart-1: #2369a0;
   --chart-2: oklch(0.55 0.16 200);
   --chart-3: oklch(0.55 0.16 145);
   --chart-4: oklch(0.55 0.16 25);
@@ -87,46 +87,46 @@
   --radius: 0.625rem;
   --sidebar: oklch(0.98 0 0);
   --sidebar-foreground: oklch(0.22 0 0);
-  --sidebar-primary: oklch(0.55 0.18 285);
+  --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.95 0.03 285);
-  --sidebar-accent-foreground: oklch(0.35 0.05 285);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: oklch(0 0 0 / 8%);
-  --sidebar-ring: oklch(0.55 0.18 285);
+  --sidebar-ring: var(--ring);
 }
 
 .dark {
-  --background: oklch(0.20 0.01 285);
-  --foreground: oklch(0.92 0.01 285);
-  --card: oklch(0.23 0.02 285);
-  --card-foreground: oklch(0.92 0.01 285);
-  --popover: oklch(0.25 0.02 285);
-  --popover-foreground: oklch(0.92 0.01 285);
-  --primary: oklch(0.60 0.16 285);
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.28 0.02 285);
-  --secondary-foreground: oklch(0.92 0.01 285);
-  --muted: oklch(0.27 0.01 285);
-  --muted-foreground: oklch(0.65 0.02 285);
-  --accent: oklch(0.30 0.04 285);
-  --accent-foreground: oklch(0.92 0.01 285);
+  --background: oklch(0.20 0.01 250);
+  --foreground: oklch(0.92 0.01 250);
+  --card: oklch(0.23 0.02 250);
+  --card-foreground: oklch(0.92 0.01 250);
+  --popover: oklch(0.25 0.02 250);
+  --popover-foreground: oklch(0.92 0.01 250);
+  --primary: #7fb4e1;
+  --primary-foreground: #0a2035;
+  --secondary: oklch(0.28 0.02 250);
+  --secondary-foreground: oklch(0.92 0.01 250);
+  --muted: oklch(0.27 0.01 250);
+  --muted-foreground: oklch(0.65 0.02 250);
+  --accent: #203b54;
+  --accent-foreground: oklch(0.92 0.01 250);
   --destructive: oklch(0.68 0.20 25);
   --border: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.60 0.16 285);
-  --chart-1: oklch(0.60 0.16 285);
+  --ring: #7fb4e1;
+  --chart-1: #7fb4e1;
   --chart-2: oklch(0.55 0.14 200);
   --chart-3: oklch(0.55 0.14 145);
   --chart-4: oklch(0.65 0.18 25);
   --chart-5: oklch(0.65 0.16 60);
-  --sidebar: oklch(0.23 0.02 285);
-  --sidebar-foreground: oklch(0.92 0.01 285);
-  --sidebar-primary: oklch(0.60 0.16 285);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.30 0.04 285);
-  --sidebar-accent-foreground: oklch(0.92 0.01 285);
+  --sidebar: oklch(0.23 0.02 250);
+  --sidebar-foreground: oklch(0.92 0.01 250);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: oklch(0.92 0.01 250);
   --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.60 0.16 285);
+  --sidebar-ring: var(--ring);
 }
 
 @layer base {

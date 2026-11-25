@@ -148,7 +148,7 @@ namespace AgentOffice.Bridge
                 case "ping":
                     return Protocol.Ok(
                         req.Id,
-                        "pong — Agent Office reachable on the Excel UI thread",
+                        "pong — DnA Office reachable on the Excel UI thread",
                         new Dictionary<string, object> { ["excel"] = SafeVersion() });
 
                 case "undo":

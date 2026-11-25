@@ -49,15 +49,25 @@ try {
     # Mage updates dependent assemblies, but does not update the VSTO-specific
     # startup entry point. Its version must match the rebuilt managed DLL.
     $applicationXml = [xml](Get-Content $application -Raw)
+    foreach ($name in $applicationXml.SelectNodes('//*[local-name()="friendlyName"]')) {
+        $name.InnerText = 'DnA Office'
+    }
+    foreach ($description in $applicationXml.SelectNodes('//*[local-name()="description"]')) {
+        $description.InnerText = $description.InnerText.Replace('Agent Office', 'DnA Office')
+    }
     foreach ($identity in $applicationXml.SelectNodes('//*[local-name()="entryPoint"]/*[local-name()="assemblyIdentity"]')) {
-        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.1.0') }
+        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.2.0') }
     }
     $applicationXml.Save($application)
-    $key = Join-Path $manifests 'local-signing.pfx'
+    $deploymentXml = [xml](Get-Content $deployment -Raw)
+    $description = $deploymentXml.SelectSingleNode('/*[local-name()="assembly"]/*[local-name()="description"]')
+    $description.SetAttribute('product', 'urn:schemas-microsoft-com:asm.v2', 'DnA Office') | Out-Null
+    $deploymentXml.Save($deployment)
+    $key = Join-Path $manifests 'dna-local-signing.pfx'
     if (-not (Test-Path $key)) {
         $rsa = [Security.Cryptography.RSA]::Create(2048)
         $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
-            'CN=Agent Office (personal local build)', $rsa,
+            'CN=DnA Office (personal local build)', $rsa,
             [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
         $eku = [Security.Cryptography.OidCollection]::new()
         [void]$eku.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
@@ -72,9 +82,9 @@ try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Get-ChildItem $bin -Filter '*.dll' | Copy-Item -Destination $stage -Force
     Copy-Item "$bin\runtimes" $stage -Recurse -Force
-    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.1.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.2.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Update', $deployment, '-AppManifest', $application, '-AppCodeBase', 'AgentOffice.dll.manifest',
-        '-Version', '1.1.1.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+        '-Version', '1.1.2.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Verify', $application)
     Run-Checked $mage @('-Verify', $deployment)
     Copy-Item $application,$deployment $bin -Force
@@ -82,5 +92,5 @@ try {
     Download-Verified 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' $wixZip `
         '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31'
     Expand-Archive $wixZip (Join-Path $repo 'tools\wix314') -Force
-    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.1'
+    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.2'
 } finally { Pop-Location }

@@ -2,6 +2,7 @@ import { memo } from "react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { MessageBubble } from "./message-bubble"
 import { TypingIndicator } from "./typing-indicator"
+import { MissileIcon } from "./missile-icon"
 import { useT } from "@/i18n"
 import { useUiStore, selectRenderStyle } from "@/store/ui.store"
 import type { AssistantMessage, ChatMessage, RunMeta, ToolMessage } from "@/types/chat"
@@ -161,7 +162,7 @@ export const MessageList = memo(function MessageList({
           <div className="animate-msg-in flex w-full min-w-0 items-end gap-2">
             <Avatar className="relative mt-0.5 size-6 text-[0.6rem]" aria-hidden="true">
               <AvatarFallback className="bg-primary text-primary-foreground font-bold">
-                H
+                <MissileIcon size={15} />
               </AvatarFallback>
               <span className="animate-avatar-pulse absolute -inset-0.5 rounded-full border-2 border-primary" />
             </Avatar>

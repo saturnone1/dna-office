@@ -94,7 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
 
   const bridgeTitle =
     bridgeStatus === "connected"
-      ? `Agent Office v${bridgeVersion ?? "?"}`
+      ? `DnA Office v${bridgeVersion ?? "?"}`
       : bridgeStatus === "unavailable"
         ? t("shell.engineOffline")
         : t("shell.checkingEngine")
@@ -121,11 +121,11 @@ export const ChatHeader = memo(function ChatHeader({
         )}
         <Avatar className="size-7 text-[0.7rem]" aria-hidden="true">
           <AvatarFallback className="bg-primary text-primary-foreground font-bold">
-            EA
+            LIG
           </AvatarFallback>
         </Avatar>
         <h1 className="truncate text-[0.8125rem] font-semibold leading-tight">
-          Agent Office
+          DnA Office
         </h1>
       </div>
 

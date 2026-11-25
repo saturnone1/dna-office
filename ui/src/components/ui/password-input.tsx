@@ -4,7 +4,9 @@ import { Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { useT } from "@/i18n"
 function PasswordInput({ className, ...props }: React.ComponentProps<"input">) {
+  const t = useT()
   const [show, setShow] = React.useState(false)
 
   return (
@@ -22,8 +24,8 @@ function PasswordInput({ className, ...props }: React.ComponentProps<"input">) {
         tabIndex={-1}
         className="absolute top-0 right-0 h-full text-muted-foreground/60 hover:bg-transparent hover:text-foreground"
         onClick={() => setShow((prev) => !prev)}
-        aria-label={show ? "Hide value" : "Show value"}
-        title={show ? "Hide value" : "Show value"}
+        aria-label={t(show ? "common.hideValue" : "common.showValue")}
+        title={t(show ? "common.hideValue" : "common.showValue")}
       >
         {show ? (
           <EyeOff size={14} aria-hidden="true" />

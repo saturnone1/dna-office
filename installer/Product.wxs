@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Agent Office — per-user MSI (WiX v3).
+  DnA Office — per-user MSI (WiX v3).
 
   Per-user MSI via WiX, HKCU add-in registration, no admin rights required.
 
@@ -11,7 +11,7 @@
     installs; RemoveFolder only removes EMPTY folders, so user data survives).
   - Registers HKCU\Software\Microsoft\Office\Excel\Addins\AgentOffice
     (LoadBehavior=3, Manifest=...vsto|vstolocal).
-  - Agent Office is a NEW product: fresh UpgradeCode, fresh component GUIDs and
+  - DnA Office is a NEW product: fresh UpgradeCode, fresh component GUIDs and
     its own add-in identity — it does NOT upgrade, replace or touch any other
     add-in install (they coexist side by side).
   - Launch conditions: VSTO Runtime v4 + WebView2 Evergreen Runtime
@@ -22,7 +22,7 @@
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
-           Name="Agent Office"
+           Name="DnA Office"
            Language="1033"
            Version="$(var.ProductVersion)"
            Manufacturer="Blazzbyte"
@@ -32,7 +32,7 @@
              Compressed="yes"
              InstallScope="perUser"
              InstallPrivileges="limited"
-             Description="Native VSTO add-in for Agent Office (embedded chat UI + in-proc agent + COM executor)"
+             Description="Native VSTO add-in for DnA Office (embedded chat UI + in-proc agent + COM executor)"
              Comments="Unsigned dev build - sign before public distribution." />
 
     <!-- AllowSameVersionUpgrades: dev/re-release builds reuse the same
@@ -41,14 +41,14 @@
          side-by-side instead of a clean replace. (ICE61 suppressed in
          Build-Msi.ps1 for exactly this.) -->
     <MajorUpgrade AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="A newer version of Agent Office is already installed." />
+                  DowngradeErrorMessage="A newer version of DnA Office is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Add/Remove Programs icon -->
     <Icon Id="ProductIcon" SourceFile="$(var.IconSource)" />
     <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
 
-    <Feature Id="Main" Title="Agent Office" Level="1">
+    <Feature Id="Main" Title="DnA Office" Level="1">
       <ComponentRef Id="MainDll" />
       <ComponentRef Id="DeploymentManifest" />
       <ComponentRef Id="VstoManifest" />
@@ -80,7 +80,7 @@
                       Name="Version"
                       Type="raw" />
     </Property>
-    <Condition Message="Agent Office requires the Visual Studio Tools for Office Runtime (VSTO Runtime v4). Install it from https://www.microsoft.com/en-us/download/details.aspx?id=105522 and run this installer again.">
+    <Condition Message="DnA Office requires the Visual Studio Tools for Office Runtime (VSTO Runtime v4). Install it from https://www.microsoft.com/en-us/download/details.aspx?id=105522 and run this installer again.">
       <![CDATA[Installed OR VSTOR_VERSION OR VSTOR_OFFICE_VERSION]]>
     </Condition>
 
@@ -100,7 +100,7 @@
                       Name="pv"
                       Type="raw" />
     </Property>
-    <Condition Message="Agent Office requires the Microsoft Edge WebView2 Runtime. Install the Evergreen Bootstrapper from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and run this installer again.">
+    <Condition Message="DnA Office requires the Microsoft Edge WebView2 Runtime. Install the Evergreen Bootstrapper from https://go.microsoft.com/fwlink/p/?LinkId=2124703 and run this installer again.">
       <![CDATA[Installed OR WV2RT_MACHINE OR WV2RT_USER]]>
     </Condition>
 
@@ -136,14 +136,14 @@
         <File Id="VstoFile" Source="$(var.SourceDir)\AgentOffice.vsto" />
         <!-- Folder cleanup rows for ICE64 (RemoveFolder only removes EMPTY
              folders — settings.json, host.log, the WebView2 profile and any
-             other Agent Office data survive). -->
+             other DnA Office data survive). -->
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <!-- Excel add-in registration — same key the dev build uses, pointing
              at the installed copy instead of the build output. -->
         <RegistryKey Root="HKCU" Key="Software\Microsoft\Office\Excel\Addins\AgentOffice">
-          <RegistryValue Name="FriendlyName" Value="Agent Office" Type="string" />
+          <RegistryValue Name="FriendlyName" Value="DnA Office" Type="string" />
           <RegistryValue Name="Description"
-                         Value="Native add-in for Agent Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
+                         Value="Native add-in for DnA Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
                          Type="string" />
           <RegistryValue Name="LoadBehavior" Value="3" Type="integer" />
           <RegistryValue Name="Manifest"
@@ -155,9 +155,9 @@
              full toolsets; the registry keys are identical except for the
              Office application path. -->
         <RegistryKey Root="HKCU" Key="Software\Microsoft\Office\Word\Addins\AgentOffice">
-          <RegistryValue Name="FriendlyName" Value="Agent Office" Type="string" />
+          <RegistryValue Name="FriendlyName" Value="DnA Office" Type="string" />
           <RegistryValue Name="Description"
-                         Value="Native add-in for Agent Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
+                         Value="Native add-in for DnA Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
                          Type="string" />
           <RegistryValue Name="LoadBehavior" Value="3" Type="integer" />
           <RegistryValue Name="Manifest"
@@ -165,9 +165,9 @@
                          Type="string" />
         </RegistryKey>
         <RegistryKey Root="HKCU" Key="Software\Microsoft\Office\PowerPoint\Addins\AgentOffice">
-          <RegistryValue Name="FriendlyName" Value="Agent Office" Type="string" />
+          <RegistryValue Name="FriendlyName" Value="DnA Office" Type="string" />
           <RegistryValue Name="Description"
-                         Value="Native add-in for Agent Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
+                         Value="Native add-in for DnA Office: embedded chat UI, in-proc LLM agent and in-process COM executor."
                          Type="string" />
           <RegistryValue Name="LoadBehavior" Value="3" Type="integer" />
           <RegistryValue Name="Manifest"

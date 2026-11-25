@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.0"
+  [string]$ProductVersion = "1.1.2"
 )
 $ErrorActionPreference = "Stop"
 
@@ -57,7 +57,7 @@ if ($LASTEXITCODE -ne 0) { throw "heat failed ($LASTEXITCODE)" }
   $wxs $uiWxs -out "$outDir\"
 if ($LASTEXITCODE -ne 0) { throw "candle failed ($LASTEXITCODE)" }
 
-$msi = Join-Path $outDir "AgentOffice-$ProductVersion.msi"
+$msi = Join-Path $outDir "DnAOffice-$ProductVersion.msi"
 # ICE61: same-version upgrades intentionally allowed via MajorUpgrade.
 # ICE91: benign — this package is per-user ONLY by design (locked decision).
 # ICE38: heat-harvested UI files live under %LOCALAPPDATA% with File keypaths

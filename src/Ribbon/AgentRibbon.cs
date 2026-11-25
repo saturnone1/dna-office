@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace AgentOffice.Ribbon
 {
-/// <summary>Ribbon (XML) for Agent Office: a "Chat Panel" toggle button in its own Agent Office tab.</summary>
+/// <summary>Ribbon (XML) for DnA Office: a "Chat Panel" toggle button in its own DnA Office tab.</summary>
     [ComVisible(true)]
     public class AgentRibbon : Microsoft.Office.Core.IRibbonExtensibility
     {

@@ -5,7 +5,10 @@
   </picture>
 </p>
 
-# Agent Office
+# DnA Office
+
+Personal UI fork of [Agent Office](https://github.com/blazzbyte/agent-office).
+For this build's installation and scope, see [the local patch notes](docs/DNA-OFFICE-1.1.2.txt).
 
 An open-source, agentic AI add-in for **Microsoft Excel, Word and PowerPoint**.
 Agent Office doesn't just answer questions — it executes actions on your

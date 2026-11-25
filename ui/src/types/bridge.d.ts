@@ -1,5 +1,5 @@
 /**
- * Agent Office native bridge (in-proc VSTO executor) types
+ * DnA Office native bridge (in-proc VSTO executor) types
  */
 
 /** Shape returned by `GET /bridge/v1/health` */

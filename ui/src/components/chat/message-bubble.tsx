@@ -2,6 +2,7 @@ import { memo, useState, useEffect, useCallback, Suspense, lazy } from "react"
 import { Copy, Check, Wrench, CheckCircle, Brain, ChevronDown, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { MissileIcon } from "./missile-icon"
 import { cn } from "@/lib/utils"
 import { useT, useLocale } from "@/i18n"
 import { TypingIndicator } from "./typing-indicator"
@@ -82,7 +83,7 @@ const AgentAvatar = memo(function AgentAvatar({
       aria-hidden="true"
     >
       <AvatarFallback className="bg-primary text-primary-foreground font-bold">
-        H
+        <MissileIcon size={15} />
       </AvatarFallback>
       {active && (
         <span className="animate-avatar-pulse absolute -inset-0.5 rounded-full border-2 border-primary" />
