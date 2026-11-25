@@ -23,6 +23,7 @@ export interface ToolProgress {
 export interface PendingApproval {
   callId: string
   toolName: string
+  documentName?: string | null
   args: unknown
 }
 

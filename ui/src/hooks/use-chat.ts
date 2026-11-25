@@ -155,10 +155,11 @@ export function useChat() {
             }
             completeToolProgress(tool_name, preview)
           },
-          onToolApprovalRequested: ({ call_id, tool_name, args }) => {
+          onToolApprovalRequested: ({ call_id, tool_name, args, document_name }) => {
             useChatStore.getState().setPendingApproval({
               callId: call_id,
               toolName: tool_name,
+              documentName: document_name,
               args,
             })
           },

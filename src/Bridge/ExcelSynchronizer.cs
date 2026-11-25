@@ -21,17 +21,32 @@ namespace AgentOffice.Bridge
         }
 
 /// <summary>Queue on Excel's UI thread and await its result.</summary>
-        public Task<T> RunAsync<T>(Func<T> work, TimeSpan timeout)
+        public async Task<T> RunAsync<T>(Func<T> work, TimeSpan timeout,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
             if (_disposed) throw new ObjectDisposedException(nameof(ExcelSynchronizer));
-
+            cancellationToken.ThrowIfCancellationRequested();
+            // 0 = queued, 1 = started, 2 = expired/cancelled. Only a queued
+            // action can be abandoned; a running COM call must finish before
+            // we report its result, otherwise a retry could duplicate it.
+            var state = 0;
             var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var timer = new CancellationTokenSource())
+            using (cancellationToken.Register(() =>
+            {
+                if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                    tcs.TrySetCanceled();
+            }))
+            {
+            var delay = Task.Delay(timeout, timer.Token);
             try
             {
                 _invoker.BeginInvoke(new Action(() =>
                 {
+                    if (Interlocked.CompareExchange(ref state, 1, 0) != 0) return;
                     try
                     {
+                        if (_disposed) throw new ObjectDisposedException(nameof(ExcelSynchronizer));
                         tcs.TrySetResult(work());
                     }
                     catch (Exception ex)
@@ -44,24 +59,15 @@ namespace AgentOffice.Bridge
             {
                 tcs.TrySetException(ex);
             }
-            return AwaitWithTimeout(tcs.Task, timeout);
-        }
-
-        private static async Task<T> AwaitWithTimeout<T>(Task<T> task, TimeSpan timeout)
-        {
-            using (var cts = new CancellationTokenSource())
-            {
-                var delay = Task.Delay(timeout, cts.Token);
-                var completed = await Task.WhenAny(task, delay).ConfigureAwait(false);
-                if (completed == task)
+                var completed = await Task.WhenAny(tcs.Task, delay).ConfigureAwait(false);
+                if (completed == delay && Interlocked.CompareExchange(ref state, 2, 0) == 0)
                 {
-                    cts.Cancel();
-                    return await task.ConfigureAwait(false); // propagates work exceptions
+                    throw new BridgeException("TIMEOUT",
+                        "Office did not start the request within " + (int)timeout.TotalSeconds +
+                        "s. The queued action was discarded; no change was made.");
                 }
-                throw new BridgeException(
-                    "TIMEOUT",
-                    "Excel did not process the request within " + (int)timeout.TotalSeconds +
-                    "s — a modal dialog may be open. Try again.");
+                timer.Cancel();
+                return await tcs.Task.ConfigureAwait(false);
             }
         }
 

@@ -30,23 +30,56 @@ namespace AgentOffice.Bridge
         }
 
 /// <summary>Execute one action for the in-proc agent (Phase 4 tool calling).</summary>
-        internal Task<Dictionary<string, object>> ExecuteActionAsync(
-            string action, Dictionary<string, object> args)
+        internal async Task<Dictionary<string, object>> ExecuteActionAsync(
+            string action, Dictionary<string, object> args, DocumentTarget target = null,
+            System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
         {
+            if (target == null) target = await CaptureTargetAsync(cancellationToken).ConfigureAwait(false);
             var req = new BridgeRequest
             {
                 Id = "agent_" + Guid.NewGuid().ToString("N"),
                 Action = action,
                 Params = args ?? new Dictionary<string, object>(),
                 WorkbookHint = null,
+                Target = target,
+                CancellationToken = cancellationToken,
             };
-            if (_router != null) return _router.ExecuteAsync(req);
-            if (_wordRouter != null) return _wordRouter.ExecuteAsync(req);
-            if (_powerPointRouter != null) return _powerPointRouter.ExecuteAsync(req);
+            if (_router != null) return await _router.ExecuteAsync(req).ConfigureAwait(false);
+            if (_wordRouter != null) return await _wordRouter.ExecuteAsync(req).ConfigureAwait(false);
+            if (_powerPointRouter != null) return await _powerPointRouter.ExecuteAsync(req).ConfigureAwait(false);
             // No router for this host — should not happen (the agent is only
             // offered tools the host advertised), but guard anyway.
-            return Task.FromResult(Protocol.Fail(req.Id,
-                "This app has no tools yet — chat only.", "UNSUPPORTED_ACTION"));
+            return Protocol.Fail(req.Id,
+                "This app has no tools yet — chat only.", "UNSUPPORTED_ACTION");
+        }
+
+        internal Task<DocumentTarget> CaptureTargetAsync(
+            System.Threading.CancellationToken cancellationToken)
+        {
+            return _sync.RunAsync(() =>
+            {
+                if (AppContext.Current == HostApp.PowerPoint)
+                {
+                    var app = (Microsoft.Office.Interop.PowerPoint.Application)Globals.ThisAddIn.Application;
+                    var document = app.ActivePresentation;
+                    if (document == null) throw new BridgeException("NO_PRESENTATION", "Open a presentation first.");
+                    return new DocumentTarget(document.Name,
+                        () => DocumentTarget.SameObject(document, app.ActivePresentation));
+                }
+                if (AppContext.Current == HostApp.Word)
+                {
+                    var app = (Microsoft.Office.Interop.Word.Application)Globals.ThisAddIn.Application;
+                    var document = app.ActiveDocument;
+                    if (document == null) throw new BridgeException("NO_DOCUMENT", "Open a document first.");
+                    return new DocumentTarget(document.Name,
+                        () => DocumentTarget.SameObject(document, app.ActiveDocument));
+                }
+                var excel = (Microsoft.Office.Interop.Excel.Application)Globals.ThisAddIn.Application;
+                var workbook = excel.ActiveWorkbook;
+                if (workbook == null) throw new BridgeException("NO_ACTIVE_WORKBOOK", "Open a workbook first.");
+                return new DocumentTarget(workbook.Name,
+                    () => DocumentTarget.SameObject(workbook, excel.ActiveWorkbook));
+            }, TimeSpan.FromSeconds(60), cancellationToken);
         }
 
 /// <summary>Must be called on Excel's main thread.</summary>

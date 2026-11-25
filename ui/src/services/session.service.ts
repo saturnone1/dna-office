@@ -278,7 +278,7 @@ export async function sendToolApproval(
 /** Whether the agent asks before each change to the document. */
 export async function getConfirmChanges(): Promise<boolean> {
   const { data, ok } = await apiClient<{ ui?: { confirmChanges?: boolean } }>("/api/settings/ui")
-  return ok && data?.ui?.confirmChanges === true
+  return !ok || data?.ui?.confirmChanges !== false
 }
 
 export async function saveConfirmChanges(value: boolean): Promise<boolean> {

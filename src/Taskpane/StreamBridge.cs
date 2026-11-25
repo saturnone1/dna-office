@@ -135,6 +135,10 @@ namespace AgentOffice.Taskpane
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
+            Uri source;
+            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out source) ||
+                source.Scheme != "https" || source.Host != AgentTaskpaneControl.VirtualHost ||
+                !source.IsDefaultPort) return;
             Dictionary<string, object> msg;
             try
             {

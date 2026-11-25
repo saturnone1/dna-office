@@ -166,7 +166,11 @@ namespace AgentOffice.Agent
         {
             var runId = "run_" + Guid.NewGuid().ToString("N");
             var emitter = new SseEmitter(session.Id, runId);
-            lock (session.Sync) { session.RunActive = true; }
+            lock (session.Sync)
+            {
+                if (session.RunActive) throw new InvalidOperationException("A run is already active on this session.");
+                session.RunActive = true;
+            }
 
             var runner = new AgentRunner(
                 session, _llm, emitter, write, ct,

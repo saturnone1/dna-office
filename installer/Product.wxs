@@ -71,8 +71,17 @@
                       Name="Version"
                       Type="raw" />
     </Property>
+    <!-- Office-bundled runtime uses v4; the standalone redistributable uses
+         v4R. Accept both instead of rejecting a working Office installation. -->
+    <Property Id="VSTOR_OFFICE_VERSION">
+      <RegistrySearch Id="VstoOfficeRuntimeSearch"
+                      Root="HKLM"
+                      Key="SOFTWARE\Microsoft\VSTO Runtime Setup\v4"
+                      Name="Version"
+                      Type="raw" />
+    </Property>
     <Condition Message="Agent Office requires the Visual Studio Tools for Office Runtime (VSTO Runtime v4). Install it from https://www.microsoft.com/en-us/download/details.aspx?id=105522 and run this installer again.">
-      <![CDATA[Installed OR VSTOR_VERSION]]>
+      <![CDATA[Installed OR VSTOR_VERSION OR VSTOR_OFFICE_VERSION]]>
     </Condition>
 
     <!-- WebView2 Evergreen Runtime presence — machine-wide (HKLM, redirected

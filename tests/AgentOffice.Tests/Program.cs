@@ -8,6 +8,7 @@ namespace AgentOffice.Tests
         private static int _failed;
         private static int _passed;
 
+        [STAThread]
         private static int Main()
         {
             var suites = new Dictionary<string, Action>
@@ -16,6 +17,7 @@ namespace AgentOffice.Tests
                 ["Omml"] = OmmlTests.Run,
                 ["CfHtml"] = CfHtmlTests.Run,
                 ["Agent"] = AgentTests.Run,
+                ["Synchronization"] = SynchronizationTests.Run,
             };
 
             foreach (var suite in suites)

@@ -41,7 +41,12 @@ namespace AgentOffice.Bridge.PowerPoint
         {
             try
             {
-                return await _sync.RunAsync(() => Dispatch(req), ActionTimeout).ConfigureAwait(false);
+                return await _sync.RunAsync(() =>
+                {
+                    req.Target?.Validate();
+                    if (Agent.ToolPolicy.ChangesDocument(req.Action)) _getApp().StartNewUndoEntry();
+                    return Dispatch(req);
+                }, ActionTimeout, req.CancellationToken).ConfigureAwait(false);
             }
             catch (BridgeException bex)
             {

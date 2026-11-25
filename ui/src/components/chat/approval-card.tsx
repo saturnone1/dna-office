@@ -19,17 +19,25 @@ export const ApprovalCard = memo(function ApprovalCard(): React.JSX.Element | nu
   const t = useT()
   const pending = useChatStore(selectPendingApproval)
   const sessionId = useChatStore((s) => s.activeSessionId)
-  const clear = useChatStore((s) => s.setPendingApproval)
-  const [sending, setSending] = useState(false)
+  const [sendingCallId, setSendingCallId] = useState<string | null>(null)
+  const [failedCallId, setFailedCallId] = useState<string | null>(null)
 
   if (!pending || !sessionId) return null
+  const sending = sendingCallId === pending.callId
 
   const decide = (decision: ApprovalDecision): void => {
-    setSending(true)
-    void sendToolApproval(sessionId, pending.callId, decision).finally(() => {
-      setSending(false)
-      clear(null)
-    })
+    setSendingCallId(pending.callId)
+    setFailedCallId(null)
+    void sendToolApproval(sessionId, pending.callId, decision)
+      .then((ok) => {
+        if (!ok) { setFailedCallId(pending.callId); return }
+        const current = useChatStore.getState()
+        if (current.activeSessionId === sessionId && current.pendingApproval?.callId === pending.callId) {
+          current.setPendingApproval(null)
+        }
+      })
+      .catch(() => setFailedCallId(pending.callId))
+      .finally(() => setSendingCallId((id) => id === pending.callId ? null : id))
   }
 
   const args = formatArgs(pending.args)
@@ -46,6 +54,10 @@ export const ApprovalCard = memo(function ApprovalCard(): React.JSX.Element | nu
           {pending.toolName}
         </code>
       </p>
+      {pending.documentName && <p className="m-0 break-all text-xs">{pending.documentName}</p>}
+      {failedCallId === pending.callId && (
+        <p role="alert" className="m-0 text-xs text-destructive">{t("messages.approval.failed")}</p>
+      )}
       {args && (
         <pre className="scrollbar-thin m-0 max-h-24 overflow-auto rounded border bg-background p-1.5 font-mono text-[0.625rem] leading-snug whitespace-pre-wrap break-all">
           {args}

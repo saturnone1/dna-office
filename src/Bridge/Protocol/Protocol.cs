@@ -8,7 +8,7 @@ namespace AgentOffice.Bridge
     internal static class Protocol
     {
         public const string BridgeName = "agent-office";
-        public const string BridgeVersion = "1.0.0";
+        public const string BridgeVersion = "1.1.1";
         public const int ProtocolVersion = 1;
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer
@@ -193,6 +193,8 @@ namespace AgentOffice.Bridge
         public string Action;
         public Dictionary<string, object> Params = new Dictionary<string, object>();
         public string WorkbookHint;
+        internal DocumentTarget Target;
+        internal System.Threading.CancellationToken CancellationToken;
     }
 
 /// <summary>Exception carrying a protocol error code (see plan §6).</summary>

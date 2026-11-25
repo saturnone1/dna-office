@@ -209,7 +209,8 @@ export const ConnectionSheet = memo(function ConnectionSheet({
   const [baseUrl, setBaseUrl] = useState("")
   const [model, setModel] = useState("")
   const isPowerPoint = useConnectionStore(selectHostApp) === "powerpoint"
-  const [confirmChanges, setConfirmChanges] = useState(false)
+  const [confirmChanges, setConfirmChanges] = useState(true)
+  const [savingConfirmation, setSavingConfirmation] = useState(false)
   const [imageEnabled, setImageEnabled] = useState(false)
   const [imageAdvancedOpen, setImageAdvancedOpen] = useState(false)
   const [imagePreset, setImagePreset] = useState(IMAGE_AUTO)
@@ -801,9 +802,15 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                 id="confirm-changes"
                 size="sm"
                 checked={confirmChanges}
+                disabled={savingConfirmation}
                 onCheckedChange={(value) => {
-                  setConfirmChanges(value)
-                  void saveConfirmChanges(value)
+                  setSavingConfirmation(true)
+                  setSaveError(null)
+                  void saveConfirmChanges(value).then((ok) => {
+                    if (ok) setConfirmChanges(value)
+                    else setSaveError("settings.saveError")
+                  }).catch(() => setSaveError("settings.saveError"))
+                    .finally(() => setSavingConfirmation(false))
                 }}
               />
             </div>

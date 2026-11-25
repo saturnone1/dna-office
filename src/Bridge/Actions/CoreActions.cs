@@ -824,17 +824,18 @@ namespace AgentOffice.Bridge
                     });
                 }
 
-                var values = Normalize2D(ActionRouter.ConvertResult(used.Value2));
-                var truncated = values.Count > maxRows;
-                var sample = truncated ? values.GetRange(0, maxRows) : values;
+                maxRows = Math.Min(maxRows, 100);
+                var sampleRange = used.Resize[Math.Min(rowCount, maxRows), Math.Min(colCount, 50)];
+                var sample = Normalize2D(ActionRouter.ConvertResult(sampleRange.Value2));
+                var truncated = rowCount > maxRows || colCount > 50;
 
                 var note = "[Active sheet \"" + sheet.Name + "\" has " + rowCount +
                     " rows, " + colCount + " columns: " + FriendlyAddress(used) + ".";
                 note += "\nData values:\n" + Protocol.Serialize(sample);
                 if (truncated)
                 {
-                    note += "\n(Truncated: showing first " + maxRows +
-                        " rows out of " + rowCount + " total)";
+                    note += "\n(Truncated: showing up to " + maxRows +
+                        " rows and 50 columns out of " + rowCount + " rows, " + colCount + " columns)";
                 }
                 note += "\n]";
 

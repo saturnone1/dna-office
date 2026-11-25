@@ -493,6 +493,10 @@ namespace AgentOffice.Bridge.PowerPoint
                     "Microsoft Office", "root", "Document Themes 16"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                     "Microsoft Office", "root", "Document Themes 16"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "Microsoft Office", "Document Themes 16"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    "Microsoft Office", "Document Themes 16"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "Microsoft", "Templates", "Document Themes"),
             };

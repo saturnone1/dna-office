@@ -61,7 +61,11 @@ namespace AgentOffice.Bridge
         {
             try
             {
-                return await _sync.RunAsync(() => Dispatch(req), ActionTimeout).ConfigureAwait(false);
+                return await _sync.RunAsync(() =>
+                {
+                    req.Target?.Validate();
+                    return Dispatch(req);
+                }, ActionTimeout, req.CancellationToken).ConfigureAwait(false);
             }
             catch (BridgeException bex)
             {

@@ -24,6 +24,8 @@ x64/
 x86/
 [Bb]uild/
 TestResults/
+tests/office-smoke-output-*/
+review/
 *.user
 *.suo
 *.userprefs

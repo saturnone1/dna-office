@@ -53,6 +53,7 @@ export const sseToolCompletedSchema = baseSsePayload.extend({
 })
 
 export const sseToolApprovalRequestedSchema = baseSsePayload.extend({
+  document_name: z.string().nullish(),
   message_id: z.string(),
   tool_name: z.string(),
   call_id: z.string(),

@@ -93,6 +93,20 @@ namespace AgentOffice.Taskpane
                     .AddScriptToExecuteOnDocumentCreatedAsync(BuildHostInfoScript())
                     .ConfigureAwait(true);
 
+                _webView.CoreWebView2.NavigationStarting += (s, ev) =>
+                {
+                    Uri destination;
+                    if (Uri.TryCreate(ev.Uri, UriKind.Absolute, out destination) &&
+                        destination.Scheme == "https" && destination.Host == VirtualHost &&
+                        destination.IsDefaultPort) return;
+                    ev.Cancel = true;
+                    OpenExternalLink(ev.Uri);
+                };
+                _webView.CoreWebView2.NewWindowRequested += (s, ev) =>
+                {
+                    ev.Handled = true;
+                    OpenExternalLink(ev.Uri);
+                };
                 _webView.CoreWebView2.Navigate("https://" + VirtualHost + "/index.html");
                 _webView.CoreWebView2.DocumentTitleChanged += (s, ev) =>
                 {
@@ -110,6 +124,15 @@ namespace AgentOffice.Taskpane
                 Bridge.Log.Error("Agent Office taskpane failed to initialize", ex);
                 _fallback.Text = "Agent Office failed to start.\r\nSee host.log for details.";
             }
+        }
+
+        private static void OpenExternalLink(string address)
+        {
+            Uri url;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out url) ||
+                (url.Scheme != "https" && url.Scheme != "http")) return;
+            try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { Bridge.Log.Error("Could not open link", ex); }
         }
 
 /// <summary>JSON payload for window.__agentOfficeHost.</summary>

@@ -110,8 +110,9 @@ namespace AgentOffice.Taskpane
             {
                 object raw;
                 var fresh = LoadFresh();
-                return fresh != null && fresh.TryGetValue("confirmChanges", out raw) &&
-                       raw is bool && (bool)raw;
+                if (fresh == null || !fresh.TryGetValue("confirmChanges", out raw) || !(raw is bool))
+                    return true;
+                return (bool)raw;
             }
         }
 
@@ -186,6 +187,7 @@ namespace AgentOffice.Taskpane
             catch (Exception ex)
             {
                 Bridge.Log.Error("Failed to save host settings (" + SettingsFile + ")", ex);
+                throw;
             }
         }
     }

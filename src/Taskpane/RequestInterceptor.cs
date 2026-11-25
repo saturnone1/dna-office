@@ -143,7 +143,8 @@ namespace AgentOffice.Taskpane
             var fullPath = Path.GetFullPath(Path.Combine(_uiDir, relative));
 
             // Path traversal guard: resolved path must stay under the UI dir.
-            if (!fullPath.StartsWith(_uiDir, StringComparison.OrdinalIgnoreCase))
+            if (!fullPath.StartsWith(_uiDir.TrimEnd(Path.DirectorySeparatorChar) +
+                Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
                 return new Answered
                 {

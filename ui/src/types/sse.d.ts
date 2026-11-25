@@ -59,6 +59,7 @@ export interface SseToolCompleted extends SseBasePayload {
 
 /** A tool call that modifies the document is waiting for the user's decision. */
 export interface SseToolApprovalRequested extends SseBasePayload {
+  document_name?: string | null
   message_id: string
   tool_name: string
   call_id: string

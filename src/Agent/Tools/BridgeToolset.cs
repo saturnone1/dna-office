@@ -26,8 +26,10 @@ namespace AgentOffice.Agent.Tools
 /// <summary>Execute one model-requested tool call.</summary>
         public static async Task<Dictionary<string, object>> ExecuteAsync(
             LlmToolCall call, AgentSession session = null,
-            System.Threading.CancellationToken ct = default(System.Threading.CancellationToken))
+            System.Threading.CancellationToken ct = default(System.Threading.CancellationToken),
+            Bridge.DocumentTarget target = null)
         {
+            ct.ThrowIfCancellationRequested();
             Dictionary<string, object> args;
             try
             {
@@ -66,7 +68,7 @@ namespace AgentOffice.Agent.Tools
 
             try
             {
-                return await host.ExecuteActionAsync(call.Name, args).ConfigureAwait(false);
+                return await host.ExecuteActionAsync(call.Name, args, target, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
