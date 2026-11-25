@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.4"
+  [string]$ProductVersion = "1.1.5"
 )
 $ErrorActionPreference = "Stop"
 

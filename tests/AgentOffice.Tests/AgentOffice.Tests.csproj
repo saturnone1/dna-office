@@ -42,6 +42,8 @@
     <Compile Include="..\..\src\Agent\ResponseLanguage.cs" Link="Src\ResponseLanguage.cs" />
     <Compile Include="..\..\src\Ribbon\RibbonMark.cs" Link="Src\RibbonMark.cs" />
     <Compile Include="PresentationUiTests.cs" />
+    <Compile Include="OfficeJsTests.cs" />
+    <Compile Include="..\..\src\Bridge\OfficeJs\OfficeJsBroker.cs" Link="Src\OfficeJsBroker.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

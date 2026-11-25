@@ -43,6 +43,7 @@
   "devDependencies": {
     "@eslint/js": "^10",
     "@types/node": "^24",
+    "@types/office-js": "^1.0.618",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6",

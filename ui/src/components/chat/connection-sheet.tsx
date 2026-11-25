@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { OfficeEngineSettings } from "./office-engine-settings"
 import { Check, ChevronRight, ChevronsUpDown, Pencil } from "lucide-react"
 import {
   Sheet,
@@ -852,6 +853,7 @@ export const ConnectionSheet = memo(function ConnectionSheet({
               ))}
             </div>
 
+            {isPowerPoint && <OfficeEngineSettings />}
             <Label htmlFor="ui-language" className="mt-2 text-xs">
               {t("settings.language")}
             </Label>

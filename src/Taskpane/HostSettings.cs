@@ -39,6 +39,21 @@ namespace AgentOffice.Taskpane
             SaveMutate(dict => dict["paneVisible"] = visible);
         }
 
+        public static string EditEngine
+        {
+            get
+            {
+                object value;
+                var fresh = LoadFresh();
+                return fresh != null && fresh.TryGetValue("editEngine", out value) && Equals(value, "officejs") ? "officejs" : "com";
+            }
+        }
+        public static void SaveEditEngine(string value)
+        {
+            if (value != "com" && value != "officejs") throw new ArgumentException("Invalid edit engine.");
+            SaveMutate(dict => dict["editEngine"] = value);
+        }
+
 /// <summary>Optional export target folder (settings.json "exportDir" key).</summary>
         public static string ExportDirectory
         {

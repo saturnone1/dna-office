@@ -19,6 +19,7 @@ namespace AgentOffice.Tests
                 ["Agent"] = AgentTests.Run,
                 ["Synchronization"] = SynchronizationTests.Run,
                 ["PresentationUi"] = PresentationUiTests.Run,
+                ["OfficeJs"] = OfficeJsTests.Run,
             };
 
             foreach (var suite in suites)

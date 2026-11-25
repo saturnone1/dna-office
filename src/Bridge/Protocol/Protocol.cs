@@ -8,7 +8,7 @@ namespace AgentOffice.Bridge
     internal static class Protocol
     {
         public const string BridgeName = "agent-office";
-        public const string BridgeVersion = "1.1.4";
+        public const string BridgeVersion = "1.1.5";
         public const int ProtocolVersion = 1;
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer
