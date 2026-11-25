@@ -202,6 +202,8 @@ export const ConnectionSheet = memo(function ConnectionSheet({
   const { checkHealth } = useConnection()
   const languagePreference = useI18nStore((s) => s.preference)
   const setLanguagePreference = useI18nStore((s) => s.setPreference)
+  const [savingLanguage, setSavingLanguage] = useState(false)
+  const [languageSaveFailed, setLanguageSaveFailed] = useState(false)
   const renderStyle = useUiStore(selectRenderStyle)
   const setRenderStyle = useUiStore((s) => s.setRenderStyle)
   const [presetId, setPresetId] = useState(CUSTOM_ID)
@@ -855,9 +857,15 @@ export const ConnectionSheet = memo(function ConnectionSheet({
             </Label>
             <Select
               value={languagePreference ?? "auto"}
-              onValueChange={(v) =>
+              disabled={savingLanguage}
+              onValueChange={(v) => {
+                setSavingLanguage(true)
+                setLanguageSaveFailed(false)
                 void setLanguagePreference(v === "auto" ? null : (v as Language))
-              }
+                  .then((ok) => setLanguageSaveFailed(!ok))
+                  .catch(() => setLanguageSaveFailed(true))
+                  .finally(() => setSavingLanguage(false))
+              }}
             >
               <SelectTrigger id="ui-language" className="h-8 w-full text-xs">
                 <SelectValue />
@@ -877,6 +885,9 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                 </SelectItem>
               </SelectContent>
             </Select>
+            {languageSaveFailed && (
+              <p role="alert" className="m-0 text-xs text-destructive">{t("settings.saveError")}</p>
+            )}
           </div>
         </div>
       </SheetContent>

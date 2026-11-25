@@ -6,13 +6,18 @@ const test = require('node:test');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 
-function fixture(browserLanguage = 'ko-KR', savedLanguage = '') {
+function fixture(browserLanguage = 'ko-KR', savedLanguage = '', saveResult = true) {
   const cache = new Map();
   const document = { documentElement: { lang: '' } };
   const writes = [];
   const mocks = {
     '@/lib/api': { apiClient: async (_path, options) => {
-      if (options?.method === 'PUT') { savedLanguage = options.body.language; writes.push(options.body); }
+      if (options?.method === 'PUT') {
+        writes.push(options.body);
+        if (saveResult instanceof Error) throw saveResult;
+        if (!await saveResult) return { ok: false };
+        savedLanguage = options.body.language;
+      }
       return { ok: true, data: { ui: { language: savedLanguage } } };
     } },
     '@/lib/utils/logger': { logger: { warn() {} } },
@@ -67,4 +72,33 @@ test('explicit Korean language survives loading and saving', async () => {
   assert.equal(f.i18n.translate('messages.approval.allowAll'), '이번 작업 모두 승인');
   assert.equal(f.i18n.translate('settings.confirmChanges.always'), '항상 승인');
   assert.equal(f.i18n.translate('messages.time.minutesAgo', { count: 3 }), '3분 전');
+});
+test('failed save preserves the displayed and saved language', async () => {
+  const f = fixture('en-US', 'en', false);
+  await f.i18n.useI18nStore.getState().load();
+  assert.equal(await f.i18n.useI18nStore.getState().setPreference('ko'), false);
+  assert.equal(f.i18n.useI18nStore.getState().language, 'en');
+  assert.equal(f.i18n.useI18nStore.getState().preference, 'en');
+  assert.equal(f.document.documentElement.lang, 'en');
+  await f.i18n.useI18nStore.getState().load();
+  assert.equal(f.i18n.useI18nStore.getState().language, 'en');
+});
+test('transport exception leaves the current language unchanged', async () => {
+  const f = fixture('en-US', 'en', new Error('offline'));
+  await f.i18n.useI18nStore.getState().load();
+  await assert.rejects(f.i18n.useI18nStore.getState().setPreference('ko'), /offline/);
+  assert.equal(f.i18n.useI18nStore.getState().language, 'en');
+  assert.equal(f.document.documentElement.lang, 'en');
+});
+test('language changes only after persistence completes', async () => {
+  let complete;
+  const f = fixture('en-US', 'en', new Promise(resolve => { complete = resolve; }));
+  await f.i18n.useI18nStore.getState().load();
+  const pending = f.i18n.useI18nStore.getState().setPreference('ko');
+  assert.equal(f.i18n.useI18nStore.getState().language, 'en');
+  assert.equal(f.document.documentElement.lang, 'en');
+  complete(true);
+  assert.equal(await pending, true);
+  assert.equal(f.i18n.useI18nStore.getState().language, 'ko');
+  assert.equal(f.document.documentElement.lang, 'ko');
 });

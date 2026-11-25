@@ -56,7 +56,7 @@ try {
         $description.InnerText = $description.InnerText.Replace('Agent Office', 'DnA Office')
     }
     foreach ($identity in $applicationXml.SelectNodes('//*[local-name()="entryPoint"]/*[local-name()="assemblyIdentity"]')) {
-        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.3.0') }
+        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.4.0') }
     }
     $applicationXml.Save($application)
     $deploymentXml = [xml](Get-Content $deployment -Raw)
@@ -82,9 +82,9 @@ try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Get-ChildItem $bin -Filter '*.dll' | Copy-Item -Destination $stage -Force
     Copy-Item "$bin\runtimes" $stage -Recurse -Force
-    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.3.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.4.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Update', $deployment, '-AppManifest', $application, '-AppCodeBase', 'AgentOffice.dll.manifest',
-        '-Version', '1.1.3.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+        '-Version', '1.1.4.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Verify', $application)
     Run-Checked $mage @('-Verify', $deployment)
     Copy-Item $application,$deployment $bin -Force
@@ -92,5 +92,5 @@ try {
     Download-Verified 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' $wixZip `
         '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31'
     Expand-Archive $wixZip (Join-Path $repo 'tools\wix314') -Force
-    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.3'
+    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.4'
 } finally { Pop-Location }

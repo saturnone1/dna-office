@@ -50,7 +50,7 @@ interface I18nState {
   language: Language
   overrides: Record<string, string>
   load: () => Promise<void>
-  setPreference: (preference: Language | null) => Promise<void>
+  setPreference: (preference: Language | null) => Promise<boolean>
 }
 
 interface UiSettings {
@@ -84,14 +84,18 @@ export const useI18nStore = create<I18nState>((set) => ({
   },
 
   setPreference: async (preference) => {
-    const language = preference ?? detectBrowserLanguage()
-    applyDocumentLanguage(language)
-    set({ preference, language })
     const { ok } = await apiClient("/api/settings/ui", {
       method: "PUT",
       body: { language: preference ?? "" },
     })
-    if (!ok) logger.warn("i18n: could not persist language preference")
+    if (!ok) {
+      logger.warn("i18n: could not persist language preference")
+      return false
+    }
+    const language = preference ?? detectBrowserLanguage()
+    applyDocumentLanguage(language)
+    set({ preference, language })
+    return true
   },
 }))
 
