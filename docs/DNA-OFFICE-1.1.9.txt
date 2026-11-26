@@ -1,0 +1,8 @@
+DnA Office 1.1.9
+공용 WEF Developer 키를 재생성해 등록을 지우던 설치 오류 수정.
+앱 시작/모드 저장 시 Office.js HTTPS 준비 추가.
+구형 웹 엔진에서 호환 불가 안내 추가(IE용 편집 지원 추가 아님).
+이 PC에 실제 설치 완료: MSI exit 0 / DLL 1.1.9.0.
+자동 검사 391개 통과. 실제 Excel/Word Office.js 편집 시험은 실패.
+회사 Office 2024/365 및 Fasoo 실기는 미검증.
+상세 결과: OFFICEJS-LIVE-REVIEW-1.1.9.md

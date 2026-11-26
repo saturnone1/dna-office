@@ -1,4 +1,4 @@
-# Per-user local DEVELOPMENT registration, matching OfficeDev/Office-Addin-Scripts.
+﻿# Per-user local DEVELOPMENT registration, matching OfficeDev/Office-Addin-Scripts.
 # Never writes Office policy keys or enables debugging globally.
 $script:AddinId = '4507a456-212a-4e17-a16a-91c60448883b'
 $script:DeveloperKey = 'HKCU:\Software\Microsoft\Office\16.0\WEF\Developer'
@@ -25,7 +25,9 @@ function Get-OfficeJsRegistration([string]$Id = $script:AddinId) {
     return (Get-Item -LiteralPath $script:DeveloperKey).GetValue($Id, $null)
 }
 function Set-OfficeJsRegistration([string]$Manifest, [string]$Id = $script:AddinId) {
-    New-Item -Path $script:DeveloperKey -Force | Out-Null
+    # Registry New-Item -Force recreates an existing key and deletes ALL its values.
+    # Keep the shared Office catalog intact when adding each application.
+    if (-not (Test-Path -LiteralPath $script:DeveloperKey)) { New-Item -Path $script:DeveloperKey -Force | Out-Null }
     New-ItemProperty -LiteralPath $script:DeveloperKey -Name $Id -Value $Manifest -PropertyType String -Force | Out-Null
 }
 function Remove-OfficeJsRegistration([string]$Id = $script:AddinId) {

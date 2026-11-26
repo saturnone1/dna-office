@@ -27,6 +27,11 @@ namespace AgentOffice.Agent
         public void Start()
         {
             Current = this;
+            // The companion can reopen before the settings sheet after an Office restart.
+            // Prepare the selected relay at startup; do not require a status poll to start HTTPS.
+            try { if (Taskpane.HostSettings.EditEngine == "officejs") OfficeJs.Status(true); }
+            catch (Exception ex) { Bridge.Log.Error("Office.js startup preparation failed", ex); }
+
             ModelRegistry.Warmup(); // background models.dev fetch (non-blocking)
             Bridge.Log.Info(
                 "DnA Office in-proc agent ready (provider " +
@@ -448,7 +453,11 @@ namespace AgentOffice.Agent
                 : new Dictionary<string, object>();
             var language = GetStringOrNull(parsed, "language");
             var engine = GetStringOrNull(parsed, "editEngine");
-            if (engine != null) Taskpane.HostSettings.SaveEditEngine(engine);
+            if (engine != null)
+            {
+                Taskpane.HostSettings.SaveEditEngine(engine);
+                if (engine == "officejs" && Current != null) Current.OfficeJs.Status(true);
+            }
             if (language != null) Taskpane.HostSettings.SaveLanguage(language);
             var confirmChanges = GetBoolOrNull(parsed, "confirmChanges");
             if (confirmChanges.HasValue) Taskpane.HostSettings.SaveConfirmChanges(confirmChanges.Value);

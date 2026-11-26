@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # Real filesystem/state logic with mocked certificate/registry adapters. No trust or Office changes.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..").Path
@@ -36,6 +36,29 @@ function Fixture {
     }
     return $directory
 }
+# Exercise the REAL registry writer in an isolated, non-Office HKCU test key.
+# Mocks cannot detect destructive New-Item -Force behavior in the registry provider.
+& $module {
+    $savedDeveloperKey = $script:DeveloperKey
+    $registryTestPath = 'HKCU:\Software\DnAOfficeTests\' + [guid]::NewGuid().ToString('N')
+    try {
+        $script:DeveloperKey = $registryTestPath
+        New-Item -Path $registryTestPath -Force | Out-Null
+        New-ItemProperty -LiteralPath $registryTestPath -Name 'foreign-entry' -Value 'preserve-me' -PropertyType String | Out-Null
+        Set-OfficeJsRegistration 'ppt.xml'
+        Set-OfficeJsRegistration 'excel.xml' '5507a456-212a-4e17-a16a-91c60448883b'
+        Set-OfficeJsRegistration 'word.xml' '6507a456-212a-4e17-a16a-91c60448883b'
+        $key = Get-Item -LiteralPath $registryTestPath
+        if ($key.GetValue('foreign-entry') -ne 'preserve-me' -or $key.GetValueNames().Count -ne 4) { throw 'Real registry writer erased existing catalog values' }
+        if ((Get-OfficeJsRegistration) -ne 'ppt.xml') { throw 'PowerPoint registration was overwritten' }
+        if ((Get-OfficeJsRegistration '5507a456-212a-4e17-a16a-91c60448883b') -ne 'excel.xml') { throw 'Excel registration was overwritten' }
+    } finally {
+        $script:DeveloperKey = $savedDeveloperKey
+        if ($registryTestPath -notmatch '^HKCU:\\Software\\DnAOfficeTests\\[a-f0-9]{32}$') { throw 'Unsafe registry test cleanup target' }
+        Remove-Item -LiteralPath $registryTestPath -Recurse -Force
+    }
+}
+$passed += 3
 $directory = Fixture
 $state = Install-OfficeJsLocal $directory $directory
 Assert $state.success 'fresh install succeeds'
@@ -161,4 +184,4 @@ Assert (-not (& $module { $script:Registration })) 'partial setup PowerPoint reg
 Assert ((& $module { $script:ExtraRegistrations.Count }) -eq 0) 'partial setup Excel registration cleaned'
 Assert ((& $module { $script:Removed.Count }) -eq 1) 'partial setup owned certificate cleaned'
 
-Write-Host "$passed Office.js installation checks passed; certificate and registry stores were mocked."
+Write-Host "$passed Office.js installation checks passed; certificate/Office stores mocked; real registry writer checked in an isolated HKCU test key."

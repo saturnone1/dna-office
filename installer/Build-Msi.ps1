@@ -1,4 +1,4 @@
-# Builds AgentOffice-<Version>.msi into installer\out\ using WiX v3
+﻿# Builds AgentOffice-<Version>.msi into installer\out\ using WiX v3
 # (repo-local tools\wix314 — no .NET SDK or VS extension needed).
 #
 # Usage (from anywhere):
@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.8"
+  [string]$ProductVersion = "1.1.9"
 )
 $ErrorActionPreference = "Stop"
 
