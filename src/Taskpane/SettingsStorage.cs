@@ -39,25 +39,6 @@ namespace AgentOffice.Taskpane
                 return data;
             }
         }
-        internal static string EditEngine(Dictionary<string, object> data, string app = "powerpoint")
-        {
-            object value;
-            if (data == null) return "com";
-            object raw;
-            if (data.TryGetValue("editEngines", out raw))
-            {
-                var modes = raw as Dictionary<string, object>;
-                if (modes == null) throw new InvalidOperationException("Invalid per-app editing settings.");
-                if (modes.TryGetValue(app, out value))
-                {
-                    if (Equals(value, "com") || Equals(value, "officejs")) return (string)value;
-                    throw new InvalidOperationException("Invalid per-app editing mode.");
-                }
-            }
-            if (app != "powerpoint" || !data.TryGetValue("editEngine", out value)) return "com";
-            if (Equals(value, "com") || Equals(value, "officejs")) return (string)value;
-            throw new InvalidOperationException("Invalid editing mode in settings. Select COM / VSTO or Office.js again.");
-        }
         internal static void Update(string path, Action<Dictionary<string, object>> mutate)
         {
             using (var gate = CreateGate(path))
@@ -68,18 +49,85 @@ namespace AgentOffice.Taskpane
                     Enter(gate); held = true;
                     var data = ReadOnce(path) ?? new Dictionary<string, object>();
                     mutate(data);
+                    data.Remove("editEngine");
+                    data.Remove("editEngines");
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                     var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                     try
                     {
                         File.WriteAllText(temporary, new JavaScriptSerializer().Serialize(data), new UTF8Encoding(false));
-                        if (File.Exists(path)) File.Replace(temporary, path, null);
+                        if (File.Exists(path))
+                        {
+                            try { File.Replace(temporary, path, null); }
+                            catch (IOException ex)
+                            {
+                                // A reader/scanner can allow ordinary writes but deny rename/delete.
+                                // Keep atomic replacement normally; use the pre-1.1.5 write operation
+                                // only for these filesystem compatibility failures, with recovery data.
+                                var code = ex.HResult & 0xffff;
+                                if (code != 32 && code != 33 && code != 50 && code != 1) throw;
+                                WriteWithRecovery(path, File.ReadAllBytes(temporary));
+                            }
+                            catch (PlatformNotSupportedException) { WriteWithRecovery(path, File.ReadAllBytes(temporary)); }
+                        }
                         else File.Move(temporary, path);
                     }
-                    finally { if (File.Exists(temporary)) File.Delete(temporary); }
+                    finally
+                    {
+                        // A cleanup lock must not turn a committed save into a false failure.
+                        try { if (File.Exists(temporary)) File.Delete(temporary); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
                 }
                 finally { if (held) gate.ReleaseMutex(); }
             }
+        }
+        private static void WriteWithRecovery(string path, byte[] next)
+        {
+            // Opening for write still respects read-only attributes and ACLs. Never
+            // change permissions or retry a policy access denial as another user.
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            {
+                var previous = new byte[checked((int)file.Length)];
+                int offset = 0;
+                while (offset < previous.Length)
+                {
+                    var count = file.Read(previous, offset, previous.Length - offset);
+                    if (count == 0) throw new EndOfStreamException("Settings changed during save.");
+                    offset += count;
+                }
+                // Keep a last-known-good copy for power-loss recovery of this
+                // compatibility path. It contains settings only, never a document.
+                File.WriteAllBytes(path + ".bak", previous);
+                try
+                {
+                    file.Position = 0;
+                    file.Write(next, 0, next.Length);
+                    file.SetLength(next.Length);
+                    file.Flush(true);
+                }
+                catch
+                {
+                    try
+                    {
+                        file.Position = 0;
+                        file.Write(previous, 0, previous.Length);
+                        file.SetLength(previous.Length);
+                        file.Flush(true);
+                    }
+                    catch { /* The .bak file remains available; do not mask the save error. */ }
+                    throw;
+                }
+            }
+        }
+        internal static string FailureCode(Exception error)
+        {
+            if (error is UnauthorizedAccessException) return "settings_access_denied";
+            if (error is CryptographicException) return "settings_encryption_failed";
+            if (error is InvalidOperationException || error is ArgumentException) return "settings_invalid";
+            if (error is IOException) return "settings_file_error";
+            return "settings_error";
         }
         private static Mutex CreateGate(string path)
         {

@@ -1,5 +1,5 @@
+import { SettingsSaveDetails } from "./settings-save-details"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
-import { OfficeEngineSettings } from "./office-engine-settings"
 import { Check, ChevronRight, ChevronsUpDown, Pencil } from "lucide-react"
 import {
   Sheet,
@@ -779,6 +779,7 @@ export const ConnectionSheet = memo(function ConnectionSheet({
             </div>
           )}
 
+          {open && <SettingsSaveDetails />}
           {saveError && (
             <p className="m-0 text-[0.625rem] leading-snug text-destructive">
               {t(saveError)}
@@ -853,7 +854,6 @@ export const ConnectionSheet = memo(function ConnectionSheet({
               ))}
             </div>
 
-            <OfficeEngineSettings />
             <Label htmlFor="ui-language" className="mt-2 text-xs">
               {t("settings.language")}
             </Label>

@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Core" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Windows.Forms" />
@@ -42,14 +43,12 @@
     <Compile Include="..\..\src\Agent\ResponseLanguage.cs" Link="Src\ResponseLanguage.cs" />
     <Compile Include="..\..\src\Ribbon\RibbonMark.cs" Link="Src\RibbonMark.cs" />
     <Compile Include="PresentationUiTests.cs" />
-    <Compile Include="OfficeJsTests.cs" />
     <Compile Include="PersistenceTests.cs" />
-    <Compile Include="OfficeExecutionTests.cs" />
+    <Compile Include="SettingsCompatibilityTests.cs" />
+    <Compile Include="ProviderPersistenceTests.cs" />
+    <Compile Include="..\..\src\Agent\ProviderSettings.cs" Link="Src\ProviderSettings.cs" />
     <Compile Include="..\..\src\Taskpane\SettingsStorage.cs" Link="Src\SettingsStorage.cs" />
-    <Compile Include="..\..\src\Bridge\OfficeJs\OfficeJsFiles.cs" Link="Src\OfficeJsFiles.cs" />
     <Compile Include="..\..\src\Bridge\ExportPath.cs" Link="Src\ExportPath.cs" />
-    <Compile Include="..\..\src\Agent\OfficeExecution.cs" Link="Src\OfficeExecution.cs" />
-    <Compile Include="..\..\src\Bridge\OfficeJs\OfficeJsBroker.cs" Link="Src\OfficeJsBroker.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

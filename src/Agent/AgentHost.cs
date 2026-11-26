@@ -21,17 +21,11 @@ namespace AgentOffice.Agent
         private readonly SessionStore _sessions =
             new SessionStore(Taskpane.HostSettings.DataDirectory);
         private readonly LlmClient _llm = new LlmClient();
-        internal readonly Bridge.OfficeJs.OfficeJsServer OfficeJs = new Bridge.OfficeJs.OfficeJsServer();
 
 /// <summary>Must be called on Excel's main thread (from ThisAddIn).</summary>
         public void Start()
         {
             Current = this;
-            // The companion can reopen before the settings sheet after an Office restart.
-            // Prepare the selected relay at startup; do not require a status poll to start HTTPS.
-            try { if (Taskpane.HostSettings.EditEngine == "officejs") OfficeJs.Status(true); }
-            catch (Exception ex) { Bridge.Log.Error("Office.js startup preparation failed", ex); }
-
             ModelRegistry.Warmup(); // background models.dev fetch (non-blocking)
             Bridge.Log.Info(
                 "DnA Office in-proc agent ready (provider " +
@@ -43,7 +37,6 @@ namespace AgentOffice.Agent
 
         public void Dispose()
         {
-            OfficeJs.Dispose();
             Current = null;
             _sessions.Dispose();
         }
@@ -69,8 +62,6 @@ namespace AgentOffice.Agent
                     return Result(200, HandleGetProvider());
                 if ((method == "PUT" || method == "POST") && path == "/api/settings/provider")
                     return Result(200, HandleSaveProvider(body));
-                if (method == "GET" && path == "/api/officejs/status")
-                    return Result(200, Json.Serialize(OfficeJs.Status(Taskpane.HostSettings.EditEngine == "officejs")));
                 if (method == "GET" && path == "/api/settings/ui")
                     return Result(200, HandleGetUi());
                 if ((method == "PUT" || method == "POST") && path == "/api/settings/ui")
@@ -118,6 +109,8 @@ namespace AgentOffice.Agent
             catch (Exception ex)
             {
                 Bridge.Log.Error("AgentHost failed for " + method + " " + path, ex);
+                if (path.StartsWith("/api/settings/", StringComparison.Ordinal))
+                    return Result(500, ErrorJson("Settings could not be saved or read. Check the local host log for details.", Taskpane.SettingsStorage.FailureCode(ex)));
                 return Result(500, ErrorJson("Agent error: " + ex.Message, "internal"));
             }
         }
@@ -439,7 +432,6 @@ namespace AgentOffice.Agent
                 {
                     ["language"] = Taskpane.HostSettings.Language ?? string.Empty,
                     ["confirmChanges"] = Taskpane.HostSettings.ConfirmChanges,
-                    ["editEngine"] = Taskpane.HostSettings.EditEngine,
                     ["translations"] = Taskpane.HostSettings.Translations,
                 },
             });
@@ -452,12 +444,6 @@ namespace AgentOffice.Agent
                 ? Json.Deserialize<Dictionary<string, object>>(body)
                 : new Dictionary<string, object>();
             var language = GetStringOrNull(parsed, "language");
-            var engine = GetStringOrNull(parsed, "editEngine");
-            if (engine != null)
-            {
-                Taskpane.HostSettings.SaveEditEngine(engine);
-                if (engine == "officejs" && Current != null) Current.OfficeJs.Status(true);
-            }
             if (language != null) Taskpane.HostSettings.SaveLanguage(language);
             var confirmChanges = GetBoolOrNull(parsed, "confirmChanges");
             if (confirmChanges.HasValue) Taskpane.HostSettings.SaveConfirmChanges(confirmChanges.Value);

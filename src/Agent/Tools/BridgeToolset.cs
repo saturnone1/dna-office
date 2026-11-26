@@ -27,7 +27,7 @@ namespace AgentOffice.Agent.Tools
         public static async Task<Dictionary<string, object>> ExecuteAsync(
             LlmToolCall call, AgentSession session = null,
             System.Threading.CancellationToken ct = default(System.Threading.CancellationToken),
-            Bridge.DocumentTarget target = null, OfficeExecution execution = null)
+            Bridge.DocumentTarget target = null)
         {
             ct.ThrowIfCancellationRequested();
             Dictionary<string, object> args;
@@ -59,9 +59,6 @@ namespace AgentOffice.Agent.Tools
                 var injectError = InjectGeneratedImage(session, args, call);
                 if (injectError != null) return injectError;
             }
-
-            if (execution != null)
-                return await execution.ExecuteAsync(call.Name, args, ct).ConfigureAwait(false);
 
             var host = Bridge.BridgeHost.Current;
             if (host == null)

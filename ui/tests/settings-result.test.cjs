@@ -1,0 +1,11 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const test=require('node:test'),assert=require('node:assert/strict');
+const moduleObject={exports:{}};const events=[];
+const source=fs.readFileSync(path.resolve(__dirname,'../src/lib/api/settings-result.ts'),'utf8');
+const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+vm.runInNewContext('(function(module,exports){'+code+'\n})',{window:{dispatchEvent:event=>events.push(event)},CustomEvent:class {constructor(type,{detail}){this.type=type;this.detail=detail;}}})(moduleObject,moduleObject.exports);
+const {settingsFailureKey,notifySettingsResult}=moduleObject.exports;
+for(const [code,key] of [['settings_access_denied','access'],['settings_encryption_failed','encryption'],['settings_invalid','invalid'],['settings_file_error','file']])test('settings failure category '+code,()=>assert.equal(settingsFailureKey(500,{error:code}),'settings.failure.'+key));
+test('timeout and unavailable host are distinguished',()=>{assert.equal(settingsFailureKey(408,{}),'settings.failure.timeout');assert.equal(settingsFailureKey(503,{}),'settings.failure.host');});
+test('unknown exception text and secret-bearing messages never reach the notification',()=>{const before=events.length;notifySettingsResult('/api/settings/provider','PUT',500,{message:'secret-api-key-do-not-display',error:'unexpected'});assert.equal(events.length,before+1);assert.equal(events.at(-1).detail,'settings.failure.generic');assert.ok(!JSON.stringify(events.at(-1)).includes('secret-api-key'));});
+test('normal save clears previous detail and unrelated requests do not trigger it',()=>{const before=events.length;notifySettingsResult('/api/settings/provider','GET',500,{});notifySettingsResult('/api/sessions','PUT',500,{});assert.equal(events.length,before);notifySettingsResult('/api/settings/ui','PUT',200,{});assert.equal(events.at(-1).detail,null);});

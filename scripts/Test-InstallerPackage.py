@@ -62,26 +62,20 @@ def read_stream(sql):
 status(msi.MsiOpenDatabaseW(str(Path(sys.argv[1]).resolve()), None, c.byref(database)))
 try:
     actions = {row[0]: row[1:] for row in query('SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`', 4)}
-    prepare = actions['PrepareOfficeJs']
-    remove = actions['RemoveOfficeJs']
-    check(int(prepare[0]) & 0x400 == 0, 'preparation is outside the MSI transaction')
-    check(int(remove[0]) & 0x800 == 0, 'cleanup runs as the installing user')
-    check(' -Install ' in prepare[2] and ' -Uninstall ' in remove[2], 'correct setup modes')
-    check('ExecutionPolicy' not in prepare[2], 'execution policy is not bypassed')
+    check('PrepareOfficeJs' not in actions and 'RemoveOfficeJs' not in actions, 'no Office.js installation or registration action')
+    cleanup = actions['CleanupLegacyWebAddin']
+    check('ExecutionPolicy' not in cleanup[2], 'cleanup does not bypass company script policy')
     sequence = {row[0]: (row[1], int(row[2])) for row in query('SELECT `Action`, `Condition`, `Sequence` FROM `InstallExecuteSequence`', 3)}
-    check(sequence['PrepareOfficeJs'][1] > sequence['InstallFinalize'][1], 'setup happens only after commit')
-    check(sequence['RemoveOfficeJs'][1] < sequence['RemoveFiles'][1], 'cleanup helper is still present when invoked')
-    check('NOT UPGRADINGPRODUCTCODE' in sequence['RemoveOfficeJs'][0], 'upgrades preserve setup ownership')
-    check('DNA_OFFICEJS_SETUP' in sequence['PrepareOfficeJs'][0], 'IT can skip local setup')
+    check(sequence['CleanupLegacyWebAddin'][1] > sequence['InstallFinalize'][1], 'legacy cleanup only after successful installation')
     properties = dict(query('SELECT `Property`, `Value` FROM `Property`', 2))
-    check(properties['DNA_OFFICEJS_SETUP'] == '1', 'setup enabled by default')
+    check('DNA_OFFICEJS_SETUP' not in properties, 'no web setup option remains')
     files = [row[0].split('|')[-1] for row in query('SELECT `FileName` FROM `File`', 1)]
-    check('OfficeJs-Installation.psm1' in files and 'Setup-OfficeJs.ps1' in files, 'setup code packaged')
-    check(all(name in files for name in ['manifest.xml', 'manifest-excel.xml', 'manifest-word.xml']), 'all three Office host manifests packaged')
+    check('Remove-LegacyWebAddin.ps1' in files, 'migration cleanup is packaged')
+    check(not any('officejs' in name.lower() or name in ['manifest.xml', 'manifest-excel.xml', 'manifest-word.xml'] for name in files), 'no Office.js companion, bundle, setup or manifests')
     check(properties['ProductVersion'] == Path(sys.argv[1]).stem.removeprefix('DnAOffice-'), 'expected new package version')
     license_text = query("SELECT `Text` FROM `Control` WHERE `Dialog_`='WelcomeEulaDlg' AND `Control`='LicenseText'", 1)
     check(bool(license_text) and 'GNU AFFERO GENERAL PUBLIC LICENSE' in license_text[0][0], 'original AGPL license included')
-    check('localhost' in license_text[0][0] and 'Marketplace' in license_text[0][0], 'setup changes disclosed in installer UI')
+    check('COM / VSTO' in license_text[0][0], 'COM-only installation disclosed')
     check(properties['ARPPRODUCTICON'] == 'ProductIcon', 'installed-app list uses the product icon')
     icon = read_stream("SELECT `Data` FROM `Icon` WHERE `Name`='ProductIcon'")
     check(icon == (Path(__file__).resolve().parents[1] / 'src/Resources/agent-office.ico').read_bytes(), 'LIG icon bytes are embedded in the MSI')

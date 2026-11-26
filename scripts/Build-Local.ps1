@@ -38,9 +38,8 @@ if (-not (Test-Path $mage)) { throw 'Windows SDK .NET 4.8 mage.exe not found.' }
 Push-Location $repo
 try {
     Run-Checked 'pnpm' @('--dir', 'ui', 'build')
-    Copy-Item -LiteralPath "$repo\OFFICEJS-SETUP.md" -Destination "$repo\ui\dist\officejs\OFFICEJS-SETUP.md" -Force
-    Copy-Item -LiteralPath "$repo\scripts\Setup-OfficeJs.ps1" -Destination "$repo\ui\dist\officejs\Setup-OfficeJs.ps1" -Force
-    Copy-Item -LiteralPath "$repo\scripts\OfficeJs-Installation.psm1" -Destination "$repo\ui\dist\officejs\OfficeJs-Installation.psm1" -Force
+    New-Item -ItemType Directory -Force "$repo\ui\dist\maintenance" | Out-Null
+    Copy-Item -LiteralPath "$repo\scripts\Remove-LegacyWebAddin.ps1" -Destination "$repo\ui\dist\maintenance\Remove-LegacyWebAddin.ps1" -Force
     Run-Checked $msbuild @('AgentOffice.sln', '/p:Configuration=Release', '/p:SignManifests=false',
         '/p:RegisterForComInterop=false', "/p:VSTORefDir=$references", '/v:m', '/nologo')
     # The pinned upstream templates preserve VSTO entry points and host metadata.
@@ -59,7 +58,7 @@ try {
         $description.InnerText = $description.InnerText.Replace('Agent Office', 'DnA Office')
     }
     foreach ($identity in $applicationXml.SelectNodes('//*[local-name()="entryPoint"]/*[local-name()="assemblyIdentity"]')) {
-        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.9.0') }
+        if ($identity.name -eq 'AgentOffice') { $identity.SetAttribute('version', '1.1.10.0') }
     }
     $applicationXml.Save($application)
     $deploymentXml = [xml](Get-Content $deployment -Raw)
@@ -85,9 +84,9 @@ try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Get-ChildItem $bin -Filter '*.dll' | Copy-Item -Destination $stage -Force
     Copy-Item "$bin\runtimes" $stage -Recurse -Force
-    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.9.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+    Run-Checked $mage @('-Update', $application, '-FromDirectory', $stage, '-Version', '1.1.10.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Update', $deployment, '-AppManifest', $application, '-AppCodeBase', 'AgentOffice.dll.manifest',
-        '-Version', '1.1.9.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
+        '-Version', '1.1.10.0', '-CertFile', $key, '-Algorithm', 'sha256RSA')
     Run-Checked $mage @('-Verify', $application)
     Run-Checked $mage @('-Verify', $deployment)
     Copy-Item $application,$deployment $bin -Force
@@ -95,5 +94,5 @@ try {
     Download-Verified 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' $wixZip `
         '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31'
     Expand-Archive $wixZip (Join-Path $repo 'tools\wix314') -Force
-    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.9'
+    & "$repo\installer\Build-Msi.ps1" -ProductVersion '1.1.10'
 } finally { Pop-Location }

@@ -1,3 +1,4 @@
+import { notifySettingsResult } from "./settings-result"
 import type { ApiResponse } from "@/types/api"
 import { loadConnectionConfig, buildUrl } from "./config"
 import { safeParseResponse, createApiError, ApiError } from "./errors"
@@ -71,6 +72,7 @@ export async function apiClient<T = unknown>(
       parsedResponse.isJson ? parsedResponse.json : parsedResponse.text
     ) as T
 
+    notifySettingsResult(endpoint, method, response.status, data)
     if (!response.ok) {
       return { data, parsedResponse, response, ok: false }
     }
@@ -99,6 +101,7 @@ export async function apiClient<T = unknown>(
     )
 
     const parsedResponse = await safeParseResponse(syntheticResponse)
+    notifySettingsResult(endpoint, method, syntheticResponse.status, parsedResponse.json)
     const apiError = createApiError(syntheticResponse, parsedResponse)
 
     return {

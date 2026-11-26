@@ -199,10 +199,6 @@
     <Compile Include="Bridge\PowerPoint\PowerPointActionRouter.cs" />
     <Compile Include="Bridge\ExportPath.cs" />
     <Compile Include="Agent\AgentRunner.cs" />
-    <Compile Include="Agent\OfficeExecution.cs" />
-    <Compile Include="Bridge\OfficeJs\OfficeJsBroker.cs" />
-    <Compile Include="Bridge\OfficeJs\OfficeJsServer.cs" />
-    <Compile Include="Bridge\OfficeJs\OfficeJsFiles.cs" />
     <Compile Include="Taskpane\SettingsStorage.cs" />
     <Compile Include="Agent\Compaction.cs" />
     <Compile Include="Agent\JsonCompat.cs" />
