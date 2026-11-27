@@ -72,14 +72,20 @@ Everything installs per-user — **no admin rights needed**.
 
 ### 1. Install the add-in
 
-Run `AgentOffice-x.y.z.msi` from [Releases](https://github.com/blazzbyte/agent-office/releases). On the **first Office
-start** afterwards you'll see *"Microsoft Office Customization Installer —
+For this DnA Office fork, close all Office apps and run the locally built
+`DnAOffice-1.1.10.msi`. Build it with `scripts/Build-Local.ps1`; the output is
+`installer/out/DnAOffice-1.1.10.msi`. Installers are not tracked in Git.
+See [the current build and verification report](docs/COM-ONLY-REVIEW-1.1.10.md)
+for what has been checked and which company-PC checks remain pending.
+The upstream [Agent Office releases](https://github.com/blazzbyte/agent-office/releases)
+provide the original application and do not include this fork’s changes.
+On the **first Office start** afterwards you'll see *"Microsoft Office Customization Installer —
 Publisher cannot be verified"* → click **Install**. This prompt is expected for
 unsigned builds (see [Roadmap](#roadmap)); it appears only once.
 
 ### 2. Open Excel, Word or PowerPoint
 
-The **Agent Office** taskpane opens on the right.
+The **DnA Office** taskpane opens on the right.
 
 ### 3. Configure the model
 
@@ -100,8 +106,9 @@ and the agent follows them on every request:
 ]
 ```
 
-**Language:** the UI is available in English and Spanish (Settings →
-Language). Any UI text can be overridden in `settings.json` with a
+**Language:** this fork includes Korean UI and a separate AI response-language
+preference, in addition to the upstream languages (Settings → Language).
+Any UI text can be overridden in `settings.json` with a
 `"translations"` map of key → text.
 
 ### 4. Try it out
