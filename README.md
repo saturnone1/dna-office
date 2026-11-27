@@ -8,7 +8,16 @@
 # DnA Office
 
 Personal UI fork of [Agent Office](https://github.com/blazzbyte/agent-office).
-For this build's installation and scope, see [the local patch notes](docs/DNA-OFFICE-1.1.4.txt).
+Current personal build: **1.1.10 — COM / VSTO only**. Korean UI and response-language
+support, persistent approval preferences, and LIG branding are included. Office.js
+has been removed. Settings saves handle shared-reader file replacement conflicts.
+
+See [patch notes](docs/DNA-OFFICE-1.1.10.txt) and
+[the verification report](docs/COM-ONLY-REVIEW-1.1.10.md). Company Office 2024/Fasoo
+compatibility and the reported company-PC save failure remain unverified in that environment.
+Build with `scripts/Build-Local.ps1`; local installers are generated under
+`installer/out/` and are intentionally excluded from Git. Keep API keys, settings,
+certificates, and runtime data local. The upstream AGPLv3 license is retained.
 
 An open-source, agentic AI add-in for **Microsoft Excel, Word and PowerPoint**.
 Agent Office doesn't just answer questions — it executes actions on your
