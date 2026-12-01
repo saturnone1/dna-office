@@ -60,6 +60,7 @@
 
     <Feature Id="Main" Title="DnA Office" Level="1">
       <ComponentRef Id="MainDll" />
+      <ComponentRef Id="StandaloneSettings" />
       <ComponentRef Id="DeploymentManifest" />
       <ComponentRef Id="VstoManifest" />
       <ComponentRef Id="VstoCommonUtilities" />
@@ -115,6 +116,7 @@
     </Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
       <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLFOLDER" Name="AgentOffice">
           <Directory Id="UIFolder" Name="ui" />
@@ -131,6 +133,12 @@
     </Directory>
 
     <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="StandaloneSettings" Guid="DFC9BC33-CB14-4C34-9CF6-CB0BA94BB348">
+        <File Id="StandaloneSettingsFile" Source="$(var.SourceDir)\DnAOffice.Settings.exe" />
+        <Shortcut Id="StandaloneSettingsShortcut" Directory="ProgramMenuFolder" Name="DnA Office Settings"
+                  Target="[#StandaloneSettingsFile]" WorkingDirectory="INSTALLFOLDER" Icon="ProductIcon" />
+        <RegistryValue Root="HKCU" Key="Software\AgentOffice" Name="StandaloneSettingsInstalled" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
       <!-- Per-user components: HKCU registry marker as KeyPath (ICE38). -->
       <Component Id="MainDll" Guid="E8B888D9-C841-407B-939D-FD76A2FFC4DD">
         <RegistryValue Root="HKCU" Key="Software\AgentOffice" Name="MainDllInstalled" Value="1" Type="integer" KeyPath="yes" />

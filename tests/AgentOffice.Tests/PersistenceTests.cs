@@ -52,11 +52,24 @@ namespace AgentOffice.Tests
                 try { SettingsStorage.Read(settings); Program.True("failed settings read cannot imply COM", false); }
                 catch (InvalidOperationException) { Program.True("failed settings read cannot imply COM", true); }
 
+                Program.Equal("an unrelated argument error cannot report corrupt settings", "settings_error",
+                    SettingsStorage.FailureCode(new ArgumentException()));
+                Program.Equal("a file I/O failure remains a file error", "settings_file_error",
+                    SettingsStorage.FailureCode(new IOException()));
+                File.WriteAllText(settings + ".bak", "{\"language\":\"ko\",\"confirmChanges\":false,\"other\":7}", Encoding.Unicode);
+                SettingsStorage.Update(settings, d => d["modelMarker"] = "saved", recoverInvalid: true);
+                var recovered = SettingsStorage.Read(settings);
+                Program.Equal("explicit recovery keeps prior settings", 7, recovered["other"]);
+                Program.Equal("explicit recovery saves the new setting", "saved", recovered["modelMarker"]);
+                Program.Equal("explicit recovery preserves the invalid file", "{broken",
+                    File.ReadAllText(Directory.GetFiles(directory, "settings.json.invalid-*.bak")[0]));
+                Program.Equal("explicit recovery preserves the last good backup", "ko", SettingsStorage.Read(settings + ".bak")["language"]);
             }
             finally
             {
                 // Only these explicitly named test files; never recursive cleanup.
                 if (File.Exists(settings)) File.Delete(settings);
+                foreach (var backup in Directory.GetFiles(directory, "settings.json*.bak")) File.Delete(backup);
                 Directory.Delete(directory);
             }
         }

@@ -7,10 +7,11 @@
 # Prereqs:
 #   1. The VSTO add-in built:  MSBuild /p:Configuration=<same>
 #   2. The chat UI built:      pnpm build  (ui\dist)
+#   3. The standalone settings app built: src\SettingsApp\DnAOffice.Settings.csproj
 [CmdletBinding()]
 param(
   [string]$Configuration = "Release",
-  [string]$ProductVersion = "1.1.10"
+  [string]$ProductVersion = "1.1.20"
 )
 $ErrorActionPreference = "Stop"
 
@@ -25,7 +26,7 @@ $uiWxs     = Join-Path $outDir "UIComponents.wxs"
 
 if (-not (Test-Path $iconSource)) { throw "Missing product icon: $iconSource" }
 
-foreach ($f in @("AgentOffice.dll", "AgentOffice.dll.manifest", "AgentOffice.vsto",
+foreach ($f in @("AgentOffice.dll", "AgentOffice.dll.manifest", "AgentOffice.vsto", "DnAOffice.Settings.exe",
                  "Microsoft.Office.Tools.Common.v4.0.Utilities.dll", "Microsoft.Office.Tools.Excel.v4.0.Utilities.dll",
                  "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll")) {
   if (-not (Test-Path (Join-Path $sourceDir $f))) {

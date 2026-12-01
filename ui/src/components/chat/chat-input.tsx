@@ -10,7 +10,6 @@ import {
 import { ArrowUp, Square, Paperclip, X, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { useConnectionStore, selectProviderModelInput } from "@/store/connection.store"
 import {
   ATTACHMENT_ACCEPT,
   MAX_ATTACHMENT_BYTES,
@@ -36,7 +35,7 @@ export interface ChatInputHandle {
 
 interface ChatInputProps {
   isLoading: boolean
-  onSubmit: (message: string, attachments: MessageAttachment[]) => void
+  onSubmit: (message: string, attachments: MessageAttachment[]) => Promise<boolean>
   onAbort: () => void
   /** Optional suggestion text injected from the empty state */
   pendingSuggestion?: string | null
@@ -57,12 +56,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [attachments, setAttachments] = useState<MessageAttachment[]>([])
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
-    // Stable array reference — derive capability flags locally (selecting a
-    // fresh object from a zustand hook would re-render-loop the component).
-    const modelInput = useConnectionStore(selectProviderModelInput)
-    const modelAcceptsMedia =
-      modelInput.includes("image") || modelInput.includes("pdf")
-
+    const [attachmentError, setAttachmentError] = useState<string | null>(null)
     // Consume suggestion from empty state
     useEffect(() => {
       if (!pendingSuggestion) return
@@ -106,10 +100,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       },
     }))
 
+    const submittingRef = useRef(false)
     const canSend = (value.trim().length > 0 || attachments.length > 0) && !isLoading
 
     const handleSubmit = useCallback((): void => {
-      if (!canSend) return
+      if (!canSend || submittingRef.current) return
+      submittingRef.current = true
       const text = value.trim()
       const pending = attachments
       setValue("")
@@ -117,7 +113,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto"
       }
-      onSubmit(text, pending)
+      void onSubmit(text, pending).then(accepted => {
+        if (!accepted) {
+          setValue(current => current || text)
+          setAttachments(current => current.length ? current : pending)
+        }
+      }).finally(() => { submittingRef.current = false })
     }, [canSend, value, attachments, onSubmit])
 
     const handleKeyDown = useCallback(
@@ -132,15 +133,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const addFiles = useCallback(async (files: FileList | null): Promise<void> => {
       if (!files) return
+      setAttachmentError(null)
       for (const file of Array.from(files)) {
         const isImage = file.type.startsWith("image/")
         const isPdf = file.type === "application/pdf"
         if (!isImage && !isPdf) continue
         if (file.size > MAX_ATTACHMENT_BYTES) {
-          logger.warn("chat-input: attachment too large, skipped", {
-            name: file.name,
-            size: file.size,
-          })
+          setAttachmentError(t("shell.attachmentFileTooLarge", { name: file.name }))
           continue
         }
         try {
@@ -153,7 +152,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           logger.warn("chat-input: could not read attachment", { err, name: file.name })
         }
       }
-    }, [])
+    }, [t])
 
     const removeAttachment = useCallback((index: number): void => {
       setAttachments((prev) => prev.filter((_, i) => i !== index))
@@ -161,6 +160,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     return (
       <div className="flex flex-col gap-1 p-2.5">
+        {attachmentError && <p role="alert" className="px-1 text-xs text-destructive">{attachmentError}</p>}
         {/* Pending attachments preview */}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-1" aria-label={t("shell.attachments")}>
@@ -234,11 +234,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               className="rounded-full text-muted-foreground"
               onClick={() => fileInputRef.current?.click()}
               aria-label={t("shell.attach")}
-              title={
-                modelAcceptsMedia
-                  ? t("shell.attachTitle")
-                  : t("shell.attachTitleTextOnly")
-              }
+              title={t("shell.attachTitle")}
             >
               <Paperclip size={14} />
             </Button>

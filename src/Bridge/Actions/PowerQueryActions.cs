@@ -158,10 +158,17 @@ namespace AgentOffice.Bridge
             {
                 if (createdSheet != null)
                 {
-                    var alerts = wb.Application.DisplayAlerts;
-                    wb.Application.DisplayAlerts = false;
-                    createdSheet.Delete();
-                    wb.Application.DisplayAlerts = alerts;
+                    var app = wb.Application;
+                    var alerts = app.DisplayAlerts;
+                    try
+                    {
+                        app.DisplayAlerts = false;
+                        createdSheet.Delete();
+                    }
+                    finally
+                    {
+                        app.DisplayAlerts = alerts;
+                    }
                 }
             }
             catch { }

@@ -134,7 +134,8 @@ namespace AgentOffice.Agent
             string apiKey, string baseUrl, string model,
             int? contextWindow, int? maxTokens, int? maxSteps,
             string imageModel = null, string imageBaseUrl = null, string imageApiKey = null,
-            string imageProvider = null, bool? imageEnabled = null)
+            string imageProvider = null, bool? imageEnabled = null,
+            bool recoverInvalid = false, Action<Dictionary<string, object>> applyPreferences = null)
         {
             Taskpane.HostSettings.SaveMutate(root =>
             {
@@ -170,7 +171,8 @@ namespace AgentOffice.Agent
                 if (imageApiKey != null) provider["imageApiKey"] = Protect(imageApiKey.Trim());
                 if (imageProvider != null) provider["imageProvider"] = imageProvider.Trim();
                 if (imageEnabled.HasValue) provider["imageEnabled"] = imageEnabled.Value;
-            });
+                applyPreferences?.Invoke(root);
+            }, recoverInvalid);
         }
 
 /// <summary>API shape for GET /api/settings/provider.</summary>
@@ -196,7 +198,29 @@ namespace AgentOffice.Agent
 
         // ------------------------------------------------------------------
 
+        private static readonly System.Threading.AsyncLocal<Dictionary<string, object>> RequestBlock =
+            new System.Threading.AsyncLocal<Dictionary<string, object>>();
+
+        internal static IDisposable BeginRequest()
+        {
+            var prior = RequestBlock.Value;
+            if (prior == null) RequestBlock.Value = ReadFreshBlock() ?? new Dictionary<string, object>();
+            return new RequestScope(prior);
+        }
+
+        private sealed class RequestScope : IDisposable
+        {
+            private readonly Dictionary<string, object> _prior;
+            internal RequestScope(Dictionary<string, object> prior) { _prior = prior; }
+            public void Dispose() { RequestBlock.Value = _prior; }
+        }
+
         private static Dictionary<string, object> ReadBlock()
+        {
+            return RequestBlock.Value ?? ReadFreshBlock();
+        }
+
+        private static Dictionary<string, object> ReadFreshBlock()
         {
             var root = Taskpane.HostSettings.LoadFresh();
             object raw;

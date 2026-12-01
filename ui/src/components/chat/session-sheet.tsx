@@ -200,60 +200,56 @@ export const SessionSheet = memo(function SessionSheet({
   const [hasMore, setHasMore] = useState(true)
   const [isLoading, setIsLoading] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const listRef = useRef<HTMLDivElement | null>(null)
+  const [loadError, setLoadError] = useState<"refresh" | "more" | null>(null)
   const offsetRef = useRef(0)
-  const loadingRef = useRef(false)
+  const requestRef = useRef<object | null>(null)
+  const pendingDeletes = useRef(new Set<string>())
 
-  const loadSessions = useCallback(
-    async (reset = false) => {
-      if (loadingRef.current) return
-      loadingRef.current = true
+  const loadSessions = useCallback(async (reset = false) => {
+      if (!reset && (requestRef.current || pendingDeletes.current.size > 0)) return
+    const request = {}
+    requestRef.current = request
+    const nextOffset = reset ? 0 : offsetRef.current
+    setIsLoading(reset)
+    setIsLoadingMore(!reset)
 
-      const nextOffset = reset ? 0 : offsetRef.current
-      if (reset) {
-        setIsLoading(true)
-        setSessions([])
-        offsetRef.current = 0
-        setHasMore(true)
-      } else {
-        setIsLoadingMore(true)
-      }
-
+    try {
       const result = await listSessions({ limit: PAGE_SIZE, offset: nextOffset })
-      const page = result?.data ?? []
-
+      if (requestRef.current !== request) return
+      if (!result) {
+        setLoadError(reset ? "refresh" : "more")
+        return
+      }
+      const page = result.data.filter((session) => !pendingDeletes.current.has(session.id))
       setSessions((prev) => (reset ? page : [...prev, ...page]))
-      offsetRef.current = nextOffset + page.length
-      setHasMore(result?.has_more ?? false)
+      offsetRef.current = nextOffset + result.data.length
+      setHasMore(result.has_more)
+      setLoadError(null)
+    } catch {
+      if (requestRef.current === request) setLoadError(reset ? "refresh" : "more")
+    } finally {
+      if (requestRef.current === request) {
+        requestRef.current = null
+        setIsLoading(false)
+        setIsLoadingMore(false)
+      }
+    }
+  }, [])
 
-      if (reset) setIsLoading(false)
-      setIsLoadingMore(false)
-      loadingRef.current = false
+  useEffect(() => {
+    if (open) void loadSessions(true)
+  }, [open, loadSessions])
+
+  const handleScroll = useCallback(
+    (event: React.UIEvent<HTMLDivElement>) => {
+      const el = event.currentTarget
+      if (requestRef.current || !hasMore || loadError) return
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_THRESHOLD) {
+        void loadSessions(false)
+      }
     },
-    [],
+    [hasMore, loadError, loadSessions],
   )
-
-  useEffect(() => {
-    if (open) {
-      void loadSessions(true)
-    }
-  }, [open])
-
-  const handleScroll = useCallback(() => {
-    const el = listRef.current
-    if (!el || loadingRef.current || !hasMore) return
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_THRESHOLD) {
-      void loadSessions(false)
-    }
-  }, [hasMore, loadSessions])
-
-  useEffect(() => {
-    if (!open || !hasMore) return
-    const el = listRef.current
-    if (!el) return
-    el.addEventListener("scroll", handleScroll)
-    return () => el.removeEventListener("scroll", handleScroll)
-  }, [open, hasMore, handleScroll])
 
   const handleSelect = useCallback(
     async (id: string) => {
@@ -265,30 +261,41 @@ export const SessionSheet = memo(function SessionSheet({
 
   const handleDelete = useCallback(
     async (id: string) => {
+      if (pendingDeletes.current.has(id)) return
+      pendingDeletes.current.add(id)
       // Optimistic removal — restored in place if the gateway call fails
       const index = sessions.findIndex((s) => s.id === id)
       const removed = sessions[index]
       setSessions((prev) => prev.filter((s) => s.id !== id))
 
-      const deleted = await deleteSession(id)
-      if (!deleted) {
-        if (removed) {
+      let deleted = false
+      try {
+        deleted = await deleteSession(id)
+      } catch {
+        deleted = false
+      } finally {
+        pendingDeletes.current.delete(id)
+        if (!deleted && removed) {
           setSessions((prev) => {
+            if (prev.some((session) => session.id === id)) return prev
             const next = [...prev]
             next.splice(Math.min(index, next.length), 0, removed)
             return next
           })
         }
-        return
       }
+      if (!deleted) return
 
       // If the active session was deleted, reset to a fresh chat
       if (id === activeSessionId) {
         onOpenChange(false)
         await onNewSession()
+      } else {
+        // A successful deletion changes every later offset on the server.
+        await loadSessions(true)
       }
     },
-    [sessions, activeSessionId, onOpenChange, onNewSession],
+    [sessions, activeSessionId, onOpenChange, onNewSession, loadSessions],
   )
 
   const handleNewSession = useCallback(async () => {
@@ -334,12 +341,27 @@ export const SessionSheet = memo(function SessionSheet({
         </div>
 
         <div
-          ref={listRef}
+          onScroll={handleScroll}
           className="scrollbar-thin flex flex-1 flex-col gap-1 overflow-y-auto p-2"
           role="list"
           aria-label={t("shell.conversationHistory")}
         >
-          {isLoading ? (
+          {loadError && (
+            <div role="listitem" className="px-2.5 py-2 text-xs">
+              <p role="alert">{t("shell.conversationsLoadError")}</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                disabled={isLoading || isLoadingMore}
+                onClick={() => void loadSessions(loadError === "refresh")}
+              >
+                {t("shell.retryConversations")}
+              </Button>
+            </div>
+          )}
+          {isLoading && sessions.length === 0 ? (
             Array.from({ length: 4 }).map((_, i) => (
               <div key={`skeleton-${i}`} className="flex items-center gap-2.5 px-2.5 py-2">
                 <Skeleton className="size-4 rounded" />
@@ -349,7 +371,7 @@ export const SessionSheet = memo(function SessionSheet({
                 </div>
               </div>
             ))
-          ) : sessions.length === 0 ? (
+          ) : sessions.length === 0 && !loadError ? (
             <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-xs text-muted-foreground">
               <MessageSquare
                 size={24}

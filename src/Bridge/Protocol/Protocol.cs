@@ -8,7 +8,7 @@ namespace AgentOffice.Bridge
     internal static class Protocol
     {
         public const string BridgeName = "agent-office";
-        public const string BridgeVersion = "1.1.10";
+        public const string BridgeVersion = "1.1.20";
         public const int ProtocolVersion = 1;
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer
@@ -119,6 +119,60 @@ namespace AgentOffice.Bridge
         // ------------------------------------------------------------------
         // Param helpers
         // ------------------------------------------------------------------
+
+        // Office uses OLE RGB byte order (red in the least significant byte).
+        internal static int? GetColor(IDictionary<string, object> parameters, string key)
+        {
+            object raw;
+            if (parameters == null || !parameters.TryGetValue(key, out raw)) return null;
+            var value = (raw as string)?.Trim();
+            if (!string.IsNullOrEmpty(value))
+            {
+                if (value.Length == 4 && value[0] == '#')
+                    value = "#" + new string(value[1], 2) + new string(value[2], 2) + new string(value[3], 2);
+                if (value.Length == 7 && value[0] == '#' &&
+                    int.TryParse(value.Substring(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                        System.Globalization.CultureInfo.InvariantCulture, out var rgb))
+                    return ((rgb >> 16) & 255) | (rgb & 0xFF00) | ((rgb & 255) << 16);
+
+                var named = System.Drawing.Color.FromName(value);
+                if (named.IsKnownColor && named.A == 255)
+                    return named.R | (named.G << 8) | (named.B << 16);
+            }
+
+            throw new BridgeException("INVALID_PARAMS", "'" + key + "' must be a valid opaque color, e.g. #163A63.");
+        }
+
+        internal static int Index(BridgeRequest req, string key, int max = int.MaxValue, int? fallback = null)
+        {
+            var value = req.Params.ContainsKey(key) ? GetDouble(req.Params, key) : fallback;
+            if (!value.HasValue || value.Value < 1 || value.Value > max || value.Value != Math.Truncate(value.Value))
+                throw new BridgeException("INVALID_PARAMS", "'" + key + "' must be an integer between 1 and " + max + ".");
+            return (int)value.Value;
+        }
+
+        internal static string Choice(BridgeRequest req, string key, params string[] choices)
+        {
+            var value = GetString(req.Params, key);
+            foreach (var choice in choices)
+                if (string.Equals(choice, value, StringComparison.OrdinalIgnoreCase)) return choice;
+            throw new BridgeException("INVALID_PARAMS", "'" + key + "' must be one of: " + string.Join(", ", choices) + ".");
+        }
+
+        internal static string Text(BridgeRequest req, string key, bool allowEmpty = false)
+        {
+            if (req.Params.TryGetValue(key, out var raw) && raw is string value &&
+                (allowEmpty || !string.IsNullOrWhiteSpace(value))) return value;
+            throw new BridgeException("INVALID_PARAMS", "Provide text for '" + key + "'.");
+        }
+
+        internal static T OfficeEnum<T>(BridgeRequest req, string key, string prefix) where T : struct
+        {
+            var value = Text(req, key);
+            if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                Enum.TryParse(value, true, out T result) && Enum.IsDefined(typeof(T), result)) return result;
+            throw new BridgeException("INVALID_PARAMS", "Use a named Office constant starting with " + prefix + " for '" + key + "'.");
+        }
 
         public static string GetString(IDictionary<string, object> parameters, string key)
         {

@@ -23,11 +23,12 @@ namespace AgentOffice.Agent
         public bool Vision
         {
             get { return InputImage; }
-            set { InputImage = value; }
+            set { InputImage = value; ImageSupportKnown = true; }
         }
         // Input modalities beyond text (implied) — models.dev taxonomy
         // (text|audio|image|video|pdf), detected per provider shape.
         public bool InputImage;
+        public bool ImageSupportKnown;
         public bool InputVideo;
         public bool InputAudio;
         public bool InputPdf;
@@ -61,6 +62,7 @@ namespace AgentOffice.Agent
                 ["price_cache_read"] = PriceCacheRead,
                 ["reasoning"] = Reasoning,
                 ["vision"] = Vision,
+                ["image_support_known"] = ImageSupportKnown,
                 ["modalities_input"] = ModalitiesList(InputImage, InputVideo, InputAudio, InputPdf),
                 ["modalities_output"] = ModalitiesList(OutputImage, false, OutputAudio, false),
                 ["source"] = Source,
@@ -163,7 +165,7 @@ namespace AgentOffice.Agent
             };
 
             // Tier 1 — models.dev
-            var catalogEntry = FindInCatalog(ProviderSettings.BaseUrl, modelId);
+            var catalogEntry = FindInCatalog(ProviderSettings.BaseUrl, modelId, out var providerMatch);
             if (catalogEntry != null)
             {
                 info.Name = GetStr(catalogEntry, "name") ?? info.Name;
@@ -175,6 +177,8 @@ namespace AgentOffice.Agent
                 info.Reasoning = GetBool(catalogEntry, "reasoning");
                 var catModalities = GetDict(catalogEntry, "modalities");
                 ApplyInputModalities(info, GetArray(catModalities, "input"));
+                // A different gateway's text-only listing does not describe this endpoint.
+                if (!providerMatch && !info.InputImage) info.ImageSupportKnown = false;
                 ApplyOutputModalities(info, GetArray(catModalities, "output"));
                 info.Source = "models.dev";
             }
@@ -194,7 +198,7 @@ namespace AgentOffice.Agent
                     _providerCache.TryGetValue(modelId, out cached);
                 }
             }
-            if (cached != null)
+            if (cached != null && providerNative == null && (cached.ImageSupportKnown || !info.ImageSupportKnown))
             {
                 info.Name = cached.Name;
                 info.ContextWindow = cached.ContextWindow;
@@ -204,6 +208,7 @@ namespace AgentOffice.Agent
                 info.PriceCacheRead = cached.PriceCacheRead;
                 info.Reasoning = cached.Reasoning;
                 info.InputImage = cached.InputImage;
+                info.ImageSupportKnown = cached.ImageSupportKnown;
                 info.InputVideo = cached.InputVideo;
                 info.InputAudio = cached.InputAudio;
                 info.InputPdf = cached.InputPdf;
@@ -226,57 +231,60 @@ namespace AgentOffice.Agent
 /// <summary>Fetch and enrich the model list of the configured provider (GET {baseUrl}/models).</summary>
         public static async Task<List<ModelInfo>> ListProviderModelsAsync()
         {
-            var url = ProviderSettings.BaseUrl.TrimEnd('/') + "/models";
-            string body;
-            using (var client = CreateHttpClient())
-            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            using (ProviderSettings.BeginRequest())
             {
-                var apiKey = ProviderSettings.ApiKey;
-                if (!string.IsNullOrEmpty(apiKey))
+                var url = ProviderSettings.BaseUrl.TrimEnd('/') + "/models";
+                string body;
+                using (var client = CreateHttpClient())
+                using (var request = new HttpRequestMessage(HttpMethod.Get, url))
                 {
-                    request.Headers.Authorization =
-                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+                    var apiKey = ProviderSettings.ApiKey;
+                    if (!string.IsNullOrEmpty(apiKey))
+                    {
+                        request.Headers.Authorization =
+                            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+                    }
+                    var response = await client.SendAsync(request).ConfigureAwait(false);
+                    body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        throw new LlmException(
+                            (int)response.StatusCode,
+                            "Provider /models failed (" + (int)response.StatusCode + "): " +
+                                (body != null && body.Length > 200 ? body.Substring(0, 200) : body));
+                    }
                 }
-                var response = await client.SendAsync(request).ConfigureAwait(false);
-                body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    throw new LlmException(
-                        (int)response.StatusCode,
-                        "Provider /models failed (" + (int)response.StatusCode + "): " +
-                            (body != null && body.Length > 200 ? body.Substring(0, 200) : body));
-                }
-            }
 
-            var rawModels = ExtractModelEntries(body);
-            if (rawModels.Count == 0)
-            {
-                var snippet = body == null
-                    ? "null"
-                    : body.Substring(0, Math.Min(160, body.Length));
-                Bridge.Log.Info(
-                    "Provider /models: WARNING — 0 entries parsed from " +
-                    (body == null ? 0 : body.Length) + " bytes — body starts: " +
-                    snippet.Replace("\n", "\\n"));
+                var rawModels = ExtractModelEntries(body);
+                if (rawModels.Count == 0)
+                {
+                    var snippet = body == null
+                        ? "null"
+                        : body.Substring(0, Math.Min(160, body.Length));
+                    Bridge.Log.Info(
+                        "Provider /models: WARNING — 0 entries parsed from " +
+                        (body == null ? 0 : body.Length) + " bytes — body starts: " +
+                        snippet.Replace("\n", "\\n"));
+                }
+                var result = new List<ModelInfo>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var entry in rawModels)
+                {
+                    var id = GetStr(entry, "id");
+                    if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
+                    var info = Resolve(id, entry);
+                    result.Add(info);
+                }
+                result.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+                lock (_sync)
+                {
+                    _providerCache.Clear();
+                    _providerCacheBaseUrl = ProviderSettings.BaseUrl;
+                    foreach (var info in result) _providerCache[info.Id] = info;
+                }
+                Bridge.Log.Info("Provider /models returned " + result.Count + " model(s)");
+                return result;
             }
-            var result = new List<ModelInfo>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var entry in rawModels)
-            {
-                var id = GetStr(entry, "id");
-                if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
-                var info = Resolve(id, entry);
-                result.Add(info);
-            }
-            result.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
-            lock (_sync)
-            {
-                _providerCache.Clear();
-                _providerCacheBaseUrl = ProviderSettings.BaseUrl;
-                foreach (var info in result) _providerCache[info.Id] = info;
-            }
-            Bridge.Log.Info("Provider /models returned " + result.Count + " model(s)");
-            return result;
         }
 
         // ==================================================================
@@ -418,7 +426,7 @@ namespace AgentOffice.Agent
         private static bool ApplyInputModalities(ModelInfo info, ArrayList modalities)
         {
             if (modalities == null) return false;
-            if (ArrayContainsStr(modalities, "image")) info.InputImage = true;
+            info.Vision = ArrayContainsStr(modalities, "image");
             if (ArrayContainsStr(modalities, "video")) info.InputVideo = true;
             if (ArrayContainsStr(modalities, "audio")) info.InputAudio = true;
             if (ArrayContainsStr(modalities, "pdf")) info.InputPdf = true;
@@ -536,8 +544,9 @@ namespace AgentOffice.Agent
             }
         }
 
-        private static Dictionary<string, object> FindInCatalog(string baseUrl, string modelId)
+        private static Dictionary<string, object> FindInCatalog(string baseUrl, string modelId, out bool providerMatch)
         {
+            providerMatch = false;
             if (string.IsNullOrEmpty(modelId)) return null;
             Dictionary<string, ProviderCatalog> catalog;
             lock (_sync) { catalog = _catalog; }
@@ -548,7 +557,11 @@ namespace AgentOffice.Agent
             if (providerId != null)
             {
                 Dictionary<string, object> hit;
-                if (catalog[providerId].Models.TryGetValue(modelId, out hit)) return hit;
+                if (catalog[providerId].Models.TryGetValue(modelId, out hit))
+                {
+                    providerMatch = true;
+                    return hit;
+                }
             }
 
             // 2. Global search by exact id (custom gateways serving known models).

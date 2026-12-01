@@ -8,6 +8,11 @@ using System.Web.Script.Serialization;
 
 namespace AgentOffice.Taskpane
 {
+    internal sealed class SettingsFormatException : InvalidOperationException
+    {
+        internal SettingsFormatException() : base("Settings must contain a JSON object.") { }
+    }
+
     // Office hosts share this file. Atomic writes and a per-user/path mutex
     // prevent partial reads and lost updates between PowerPoint, Word and Excel.
     internal static class SettingsStorage
@@ -32,14 +37,17 @@ namespace AgentOffice.Taskpane
             using (var file = source)
             using (var reader = new StreamReader(file, Encoding.UTF8, true))
             {
+                var text = reader.ReadToEnd().Trim();
+                if (text.Length == 0 || text[0] != '{') throw new SettingsFormatException();
                 Dictionary<string, object> data;
-                try { data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd()); }
-                catch (Exception) { throw new InvalidOperationException("Settings file is invalid. Existing settings were preserved."); }
-                if (data == null) throw new InvalidOperationException("Settings must contain a JSON object. Existing settings were preserved.");
+                try { data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text); }
+                catch (ArgumentException) { throw new SettingsFormatException(); }
+                catch (InvalidOperationException) { throw new SettingsFormatException(); }
+                if (data == null) throw new SettingsFormatException();
                 return data;
             }
         }
-        internal static void Update(string path, Action<Dictionary<string, object>> mutate)
+        internal static void Update(string path, Action<Dictionary<string, object>> mutate, bool recoverInvalid = false)
         {
             using (var gate = CreateGate(path))
             {
@@ -47,7 +55,16 @@ namespace AgentOffice.Taskpane
                 try
                 {
                     Enter(gate); held = true;
-                    var data = ReadOnce(path) ?? new Dictionary<string, object>();
+                    Dictionary<string, object> data;
+                    string preserved = null;
+                    try { data = ReadOnce(path); }
+                    catch (SettingsFormatException) when (recoverInvalid)
+                    {
+                        preserved = path + ".invalid-" + Guid.NewGuid().ToString("N") + ".bak";
+                        try { data = ReadOnce(path + ".bak"); }
+                        catch (SettingsFormatException) { data = null; }
+                    }
+                    if (data == null) data = new Dictionary<string, object>();
                     mutate(data);
                     data.Remove("editEngine");
                     data.Remove("editEngines");
@@ -56,6 +73,7 @@ namespace AgentOffice.Taskpane
                     try
                     {
                         File.WriteAllText(temporary, new JavaScriptSerializer().Serialize(data), new UTF8Encoding(false));
+                        if (preserved != null) File.Copy(path, preserved, false);
                         if (File.Exists(path))
                         {
                             try { File.Replace(temporary, path, null); }
@@ -66,9 +84,9 @@ namespace AgentOffice.Taskpane
                                 // only for these filesystem compatibility failures, with recovery data.
                                 var code = ex.HResult & 0xffff;
                                 if (code != 32 && code != 33 && code != 50 && code != 1) throw;
-                                WriteWithRecovery(path, File.ReadAllBytes(temporary));
+                                WriteWithRecovery(path, File.ReadAllBytes(temporary), preserved == null);
                             }
-                            catch (PlatformNotSupportedException) { WriteWithRecovery(path, File.ReadAllBytes(temporary)); }
+                            catch (PlatformNotSupportedException) { WriteWithRecovery(path, File.ReadAllBytes(temporary), preserved == null); }
                         }
                         else File.Move(temporary, path);
                     }
@@ -83,7 +101,7 @@ namespace AgentOffice.Taskpane
                 finally { if (held) gate.ReleaseMutex(); }
             }
         }
-        private static void WriteWithRecovery(string path, byte[] next)
+        private static void WriteWithRecovery(string path, byte[] next, bool keepPrevious)
         {
             // Opening for write still respects read-only attributes and ACLs. Never
             // change permissions or retry a policy access denial as another user.
@@ -99,7 +117,7 @@ namespace AgentOffice.Taskpane
                 }
                 // Keep a last-known-good copy for power-loss recovery of this
                 // compatibility path. It contains settings only, never a document.
-                File.WriteAllBytes(path + ".bak", previous);
+                if (keepPrevious) File.WriteAllBytes(path + ".bak", previous);
                 try
                 {
                     file.Position = 0;
@@ -125,7 +143,7 @@ namespace AgentOffice.Taskpane
         {
             if (error is UnauthorizedAccessException) return "settings_access_denied";
             if (error is CryptographicException) return "settings_encryption_failed";
-            if (error is InvalidOperationException || error is ArgumentException) return "settings_invalid";
+            if (error is SettingsFormatException) return "settings_invalid";
             if (error is IOException) return "settings_file_error";
             return "settings_error";
         }

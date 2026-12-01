@@ -1,5 +1,5 @@
 import { SettingsSaveDetails } from "./settings-save-details"
-import { memo, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import { Check, ChevronRight, ChevronsUpDown, Pencil } from "lucide-react"
 import {
   Sheet,
@@ -40,8 +40,8 @@ import {
 import { cn } from "@/lib/utils"
 import { useConnection } from "@/hooks/use-connection"
 import { useUiStore, selectRenderStyle } from "@/store/ui.store"
-import { useConnectionStore, selectHostApp } from "@/store/connection.store"
 import {
+  checkProviderConnection,
   getConfirmChanges,
   getProviderModels,
   getProviderSettings,
@@ -211,7 +211,6 @@ export const ConnectionSheet = memo(function ConnectionSheet({
   const [apiKey, setApiKey] = useState("")
   const [baseUrl, setBaseUrl] = useState("")
   const [model, setModel] = useState("")
-  const isPowerPoint = useConnectionStore(selectHostApp) === "powerpoint"
   const [confirmChanges, setConfirmChanges] = useState(true)
   const [savingConfirmation, setSavingConfirmation] = useState(false)
   const [imageEnabled, setImageEnabled] = useState(false)
@@ -221,7 +220,10 @@ export const ConnectionSheet = memo(function ConnectionSheet({
   const [imageBaseUrl, setImageBaseUrl] = useState("")
   const [imageApiKey, setImageApiKey] = useState("")
   const [isLoading, setIsLoading] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<MessageKey | null>(null)
+  const [connectionResult, setConnectionResult] = useState<Awaited<ReturnType<typeof checkProviderConnection>> | null>(null)
+  const [checkingProvider, setCheckingProvider] = useState(false)
   const [models, setModels] = useState<ProviderModelInfo[] | null>(null)
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelsAttempted, setModelsAttempted] = useState(false)
@@ -278,7 +280,6 @@ export const ConnectionSheet = memo(function ConnectionSheet({
     imageProvider?: string
   } => {
     // Only PowerPoint shows the section; elsewhere leave the settings untouched.
-    if (!isPowerPoint) return {}
     if (!imageEnabled) return { imageEnabled: false }
     if (imagePreset === IMAGE_AUTO) {
       return {
@@ -305,57 +306,22 @@ export const ConnectionSheet = memo(function ConnectionSheet({
     modelsAttempted && !modelsLoading && (models === null || models.length === 0)
   const showModel = catalogReady || manualModel || model.trim().length > 0
 
-  const loadModels = (signal?: AbortSignal): void => {
+  const loadModels = (): void => {
     setModelsLoading(true)
-    void getProviderModels(signal)
-      .then((list) => {
-        if (!signal?.aborted) setModels(list)
-      })
+    void getProviderModels()
+      .then(setModels)
       .catch((error) => logger.warn("ConnectionSheet: failed to load models", { error }))
       .finally(() => {
-        if (!signal?.aborted) {
-          setModelsLoading(false)
-          setModelsAttempted(true)
-        }
+        setModelsLoading(false)
+        setModelsAttempted(true)
       })
   }
 
-  // -------------------------------------------------------------------------
-  // Auto-connect: editing the API key or switching provider debounces (600 ms)
-  // into save → catalog load → health, so the model combobox appears by
-  // itself — no Save round-trip. Every cycle aborts the previous one.
-  // -------------------------------------------------------------------------
-  const autoCtrl = useRef<AbortController | null>(null)
-  useEffect(() => {
-    if (!open || isLoading) return
-    if (!apiKey.trim()) return
-    const timer = setTimeout(() => {
-      autoCtrl.current?.abort()
-      const ctrl = new AbortController()
-      autoCtrl.current = ctrl
-      void saveProviderSettings(
-        {
-          apiKey: apiKey.trim(),
-          baseUrl: baseUrl.trim(),
-          model: model.trim(),
-          ...imagePayload(),
-        },
-        ctrl.signal,
-      ).then((saved) => {
-        if (!saved || ctrl.signal.aborted) return
-        loadModels(ctrl.signal)
-        void checkHealth()
-      })
-    }, 600)
-    return () => clearTimeout(timer)
-    // Model intentionally excluded: picking one must not refetch the catalog.
-  }, [apiKey, baseUrl, open, isLoading])
-
-  // Pull the current host-side settings every time the sheet opens. The
-  // auto-connect effect below then loads the catalog by itself.
+  // Opening settings only reads the saved configuration.
   useEffect(() => {
     if (!open) return
     setSaveError(null)
+    setConnectionResult(null)
     setSearch("")
     setIsLoading(true)
     void getConfirmChanges().then(setConfirmChanges)
@@ -419,27 +385,39 @@ export const ConnectionSheet = memo(function ConnectionSheet({
     }
   }, [presetId])
 
-  const handleSave = (): void => {
+  const handleSave = async (recoverInvalid = false): Promise<void> => {
+    if (isSaving) return
+    setIsSaving(true)
     setSaveError(null)
-    void saveProviderSettings({
-      apiKey: apiKey.trim(),
-      baseUrl: baseUrl.trim(),
-      model: model.trim(),
-      ...imagePayload(),
-    }).then((saved) => {
+    setConnectionResult(null)
+    let persisted = false
+    try {
+      const saved = await saveProviderSettings({
+        apiKey: apiKey.trim(),
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        ...imagePayload(),
+        recoverInvalid,
+      })
       if (!saved) {
         setSaveError("settings.saveError")
         return
       }
-      // Settings persist synchronously on the host — health reflects the new
-      // values immediately.
+      persisted = true
       void checkHealth()
-      if (!model.trim() || !catalogReady) {
+      if (!saved.model) {
         loadModels()
         return
       }
-      onOpenChange(false)
-    })
+      setCheckingProvider(true)
+      setConnectionResult(await checkProviderConnection())
+    } catch {
+      if (persisted) setConnectionResult({ connected: false, providerStatus: undefined, keyRequired: false })
+      else setSaveError("settings.saveError")
+    } finally {
+      setCheckingProvider(false)
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -447,6 +425,9 @@ export const ConnectionSheet = memo(function ConnectionSheet({
       <SheetContent side="right" className="w-72 p-4" aria-label={t("settings.ariaLabel")}>
         <SheetHeader className="p-0 pb-3">
           <SheetTitle className="text-sm">{t("settings.title")}</SheetTitle>
+          {window.__agentOfficeHost?.version && (
+            <p className="text-[0.625rem] text-muted-foreground">DnA Office {window.__agentOfficeHost.version}</p>
+          )}
         </SheetHeader>
 
         <div className="flex flex-col gap-3">
@@ -523,20 +504,15 @@ export const ConnectionSheet = memo(function ConnectionSheet({
               {modelsLoading
                 ? t("settings.model.connecting")
                 : t("settings.model.saveFirst")}
-              {catalogFailed && !modelsLoading && (
-                <>
-                  {" "}
-                  {t("settings.model.catalogFailed")}
-                  {" "}
-                  <button
-                    type="button"
-                    className="underline underline-offset-2 hover:text-foreground"
-                    onClick={() => setManualModel(true)}
-                  >
-                    {t("settings.model.enterManually")}
-                  </button>
-                </>
-              )}
+              {catalogFailed && !modelsLoading && <>{" "}{t("settings.model.catalogFailed")}</>}
+              {" "}
+              <button
+                type="button"
+                className="underline underline-offset-2 hover:text-foreground"
+                onClick={() => setManualModel(true)}
+              >
+                {t("settings.model.enterManually")}
+              </button>
             </div>
           )}
 
@@ -665,9 +641,8 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                   : ""}
                 {selectedInfo.reasoning ? ` · ${t("settings.model.reasoning")}` : ""}
                 {modalityBadges(selectedInfo)}
-                {!selectedInfo.vision &&
-                !(selectedInfo.modalities_input ?? []).includes("image") &&
-                selectedInfo.source !== "default"
+                {selectedInfo.image_support_known === true && !selectedInfo.vision &&
+                !(selectedInfo.modalities_input ?? []).includes("image")
                   ? ` · ${t("settings.model.textOnly")}`
                   : ""}
               </p>
@@ -675,8 +650,8 @@ export const ConnectionSheet = memo(function ConnectionSheet({
           </div>
           )}
 
-          {/* 5. Image generation — PowerPoint only: one switch, overrides under Advanced. */}
-          {showModel && isPowerPoint && (
+          {/* Image generation */}
+          {showModel && (
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="provider-image-enabled" className="text-xs">
@@ -779,10 +754,20 @@ export const ConnectionSheet = memo(function ConnectionSheet({
             </div>
           )}
 
-          {open && <SettingsSaveDetails />}
-          {saveError && (
-            <p className="m-0 text-[0.625rem] leading-snug text-destructive">
-              {t(saveError)}
+          {open && <SettingsSaveDetails
+            fallback={saveError ?? (languageSaveFailed ? "settings.saveError" : null)}
+            recover={() => void handleSave(true)}
+            disabled={isSaving || isLoading}
+          />}
+          {checkingProvider && <p role="status" className="text-xs">{t("settings.connection.checking")}</p>}
+          {connectionResult && (
+            <p role="status" className="text-xs">
+              {connectionResult.connected
+                ? t("settings.connection.ok")
+                : connectionResult.keyRequired
+                  ? t("settings.connection.keyRequired")
+                  : t("settings.connection.failed")}
+              {!!connectionResult.providerStatus && ` (HTTP ${connectionResult.providerStatus})`}
             </p>
           )}
 
@@ -790,10 +775,10 @@ export const ConnectionSheet = memo(function ConnectionSheet({
             type="button"
             size="sm"
             className="mt-1 h-8 text-xs"
-            onClick={handleSave}
-            disabled={isLoading}
+            onClick={() => void handleSave()}
+            disabled={isLoading || isSaving}
           >
-            {catalogReady && model.trim() ? t("settings.save") : t("settings.saveConnect")}
+            {model.trim() ? t("settings.save") : t("settings.saveConnect")}
           </Button>
 
           {/* Display preference — purely local to this taskpane */}
@@ -887,9 +872,6 @@ export const ConnectionSheet = memo(function ConnectionSheet({
                 </SelectItem>
               </SelectContent>
             </Select>
-            {languageSaveFailed && (
-              <p role="alert" className="m-0 text-xs text-destructive">{t("settings.saveError")}</p>
-            )}
           </div>
         </div>
       </SheetContent>

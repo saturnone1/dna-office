@@ -78,6 +78,9 @@ function mapHistoryMessage(
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
+let sessionIntent = 0
+let creating: { intent: number; request: Promise<string | null> } | null = null
+
 export function useSession() {
   const sessionId = useChatStore(selectActiveSessionId)
   const setSession = useChatStore((s) => s.setSession)
@@ -118,10 +121,8 @@ export function useSession() {
     setInitError(null)
 
     try {
-      clearSessionStore()
-      setSession(null)
       setIsInitializing(false)
-      return null
+      return useChatStore.getState().activeSessionId
     } catch (error) {
       const msg = error instanceof Error ? error.message : translate("system.sessionInitFailed")
       logger.error("useSession: unexpected error during init", { error })
@@ -141,35 +142,42 @@ export function useSession() {
     const current = useChatStore.getState().activeSessionId
     if (current) return current
 
+    const intent = sessionIntent
+    if (creating?.intent === intent) return creating.request
     setIsInitializing(true)
     setInitError(null)
-    try {
-      // The host owns the provider model AND the agent system prompt
-      // (Phase 4: native tool calling, see src/Agent/AgentPrompt.cs).
-      const created = await createSession({})
-      if (!created) {
-        logger.error("Failed to create session — check backend connection")
-        setInitError(translate("system.sessionCreateFailedBackend"))
-        setIsInitializing(false)
+    const request = (async () => {
+      try {
+        const created = await createSession({})
+        if (intent !== sessionIntent) {
+          // This session never accepted a turn. Remove the unused record.
+          if (created) void deleteSession(created.id).catch(() => {})
+          return null
+        }
+        if (!created) {
+          setInitError(translate("system.sessionCreateFailedBackend"))
+          return null
+        }
+        setSession(created.id)
+        return created.id
+      } catch (error) {
+        if (intent === sessionIntent)
+          setInitError(error instanceof Error ? error.message : translate("system.sessionCreateFailed"))
         return null
+      } finally {
+        if (creating?.intent === intent) creating = null
+        if (intent === sessionIntent) setIsInitializing(false)
       }
-      setSession(created.id)
-      logger.debug("useSession: lazy session created right on first message", { sessionId: created.id })
-      setIsInitializing(false)
-      return created.id
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : translate("system.sessionCreateFailed")
-      logger.error("useSession: unexpected error during ensureSession", { error })
-      setInitError(msg)
-      setIsInitializing(false)
-      return null
-    }
+    })()
+    creating = { intent, request }
+    return request
   }, [setSession])
 
   // ---------------------------------------------------------------------------
   // newSession — clear everything and start fresh without creating an orphan session
   // ---------------------------------------------------------------------------
   const newSession = useCallback(async (): Promise<string | null> => {
+    sessionIntent++
     setIsInitializing(false)
     setInitError(null)
     clearSessionStore()
@@ -190,27 +198,31 @@ export function useSession() {
    */
   const switchSession = useCallback(
     async (targetSessionId: string): Promise<boolean> => {
-      if (targetSessionId === useChatStore.getState().activeSessionId) return true
+      const intent = ++sessionIntent
+      if (targetSessionId === useChatStore.getState().activeSessionId) {
+        setIsInitializing(false)
+        return true
+      }
 
       setIsInitializing(true)
       setInitError(null)
 
       try {
         const session = await getSession(targetSessionId)
+        if (intent !== sessionIntent) return false
         if (!session) {
           setInitError(translate("system.sessionNotFound", { sessionId: targetSessionId }))
           setIsInitializing(false)
           return false
         }
 
-        // Clear current messages and switch session
+        const { getSessionMessages } = await import("@/services/session.service")
+        const history = await getSessionMessages(targetSessionId)
+        if (intent !== sessionIntent) return false
+
         clearSessionStore()
         setSession(targetSessionId)
         initRunRef.current = true
-
-        // Lazy-load message history for the target session
-        const { getSessionMessages } = await import("@/services/session.service")
-        const history = await getSessionMessages(targetSessionId)
 
         // Convert gateway message format to our ChatMessage format and add to store
         let lastSeenToolName = "tool"
@@ -230,6 +242,7 @@ export function useSession() {
         setIsInitializing(false)
         return true
       } catch (error) {
+        if (intent !== sessionIntent) return false
         logger.error("useSession: switchSession failed", { error })
         setInitError(translate("system.sessionSwitchFailed"))
         setIsInitializing(false)
@@ -249,13 +262,17 @@ export function useSession() {
    */
   const clearSession = useCallback(async () => {
     const currentId = useChatStore.getState().activeSessionId
-    clearSessionStore()
-    initRunRef.current = false
-
+    const intent = ++sessionIntent
     if (currentId) {
-      await deleteSession(currentId).catch((err) =>
-        logger.warn("useSession: failed to delete session on gateway", { err }),
-      )
+      const deleted = await deleteSession(currentId).catch(() => false)
+      if (!deleted) {
+        if (intent === sessionIntent) setInitError(translate("system.sessionSwitchFailed"))
+        return
+      }
+    }
+    if (intent === sessionIntent) {
+      clearSessionStore()
+      initRunRef.current = false
     }
   }, [clearSessionStore])
 

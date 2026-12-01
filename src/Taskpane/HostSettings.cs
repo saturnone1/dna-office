@@ -12,7 +12,7 @@ namespace AgentOffice.Taskpane
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AgentOffice");
 
-        private static readonly string SettingsFile =
+        internal static readonly string SettingsFile =
             Path.Combine(DataDirectory, "settings.json");
 
         private static readonly Lazy<Dictionary<string, object>> Values =
@@ -132,6 +132,13 @@ namespace AgentOffice.Taskpane
             });
         }
 
+        internal static void ApplyPreferences(Dictionary<string, object> settings, string language, bool? confirmChanges)
+        {
+            if (language == "") settings.Remove("language");
+            else if (language != null) settings["language"] = language;
+            if (confirmChanges.HasValue) settings["confirmChanges"] = confirmChanges.Value;
+        }
+
 /// <summary>User-defined UI string overrides (settings.json "translations": { key: text }).</summary>
         public static Dictionary<string, object> Translations
         {
@@ -171,15 +178,15 @@ namespace AgentOffice.Taskpane
         }
 
 /// <summary>Re-read the file, run on the dictionary and write it back — unrelated keys survive every writer.</summary>
-        internal static void SaveMutate(Action<Dictionary<string, object>> mutate)
+        internal static void SaveMutate(Action<Dictionary<string, object>> mutate, bool recoverInvalid = false)
         {
             try
             {
-                SettingsStorage.Update(SettingsFile, mutate);
+                SettingsStorage.Update(SettingsFile, mutate, recoverInvalid);
             }
             catch (Exception ex)
             {
-                Bridge.Log.Error("Failed to save host settings (" + SettingsFile + ")", ex);
+                Bridge.Log.SettingsFailure(ex);
                 throw;
             }
         }

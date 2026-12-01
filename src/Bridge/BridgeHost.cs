@@ -63,22 +63,74 @@ namespace AgentOffice.Bridge
                     var app = (Microsoft.Office.Interop.PowerPoint.Application)Globals.ThisAddIn.Application;
                     var document = app.ActivePresentation;
                     if (document == null) throw new BridgeException("NO_PRESENTATION", "Open a presentation first.");
+                    var slideId = PowerPoint.PowerPointActions.ActiveSlideId(app);
                     return new DocumentTarget(document.Name,
-                        () => DocumentTarget.SameObject(document, app.ActivePresentation));
+                        () => DocumentTarget.SameObject(document, app.ActivePresentation),
+                        req =>
+                        {
+                            if (!Agent.ToolPolicy.ChangesDocument(req.Action, req.Params) ||
+                                req.Params.ContainsKey("slide")) return;
+                            switch (req.Action)
+                            {
+                                case "add_slide": case "apply_theme": case "edit_slide_master": case "edit_master_layout": case "export_pdf": case "import_slides": case "edit_slide_sections": case "find_replace_deck": return;
+                            }
+                            if (PowerPoint.PowerPointActions.ActiveSlideId(app) != slideId)
+                                throw new BridgeException("TARGET_CHANGED", "The selected slide changed. Specify its slide number or start a new request.");
+                        });
                 }
                 if (AppContext.Current == HostApp.Word)
                 {
                     var app = (Microsoft.Office.Interop.Word.Application)Globals.ThisAddIn.Application;
                     var document = app.ActiveDocument;
                     if (document == null) throw new BridgeException("NO_DOCUMENT", "Open a document first.");
+                    var selected = app.Selection.Range.Duplicate;
+                    var selectionStart = selected.Start;
+                    var selectionEnd = selected.End;
+                    var story = selected.StoryType;
                     return new DocumentTarget(document.Name,
-                        () => DocumentTarget.SameObject(document, app.ActiveDocument));
+                        () => DocumentTarget.SameObject(document, app.ActiveDocument),
+                        req =>
+                        {
+                            var position = Protocol.GetString(req.Params, "position");
+                            var operation = Protocol.GetString(req.Params, "operation");
+                            var kind = Protocol.GetString(req.Params, "kind");
+                            bool Is(string value, string expected) => string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
+                            var usesSelection = Is(position, "selection") ||
+                                (!req.Params.ContainsKey("startParagraph") &&
+                                 (req.Action == "apply_style" || req.Action == "format_text" || req.Action == "edit_list" || req.Action == "add_comment" ||
+                                  (req.Action == "edit_word_reference" && Is(operation, "add")) ||
+                                  (req.Action == "edit_word_links" && (Is(operation, "add") || Is(operation, "update") && Is(kind, "bookmark"))) ||
+                                  (req.Action == "edit_word_layout" && Is(operation, "insert_break")) ||
+                                  (req.Action == "edit_content_control" && Is(operation, "add")) ||
+                                  (req.Action == "edit_table_of_figures" && Is(operation, "add")) ||
+                                  (req.Action == "edit_bibliography" && (Is(operation, "cite") || Is(operation, "insert_bibliography")))));
+                            if (!usesSelection) return;
+                            var current = app.Selection.Range;
+                            if (current.Start != selectionStart || current.End != selectionEnd ||
+                                current.StoryType != story || !current.InStory(selected))
+                                throw new BridgeException("TARGET_CHANGED", "The Word selection changed. Select the intended text and start a new request.");
+                        });
                 }
                 var excel = (Microsoft.Office.Interop.Excel.Application)Globals.ThisAddIn.Application;
                 var workbook = excel.ActiveWorkbook;
                 if (workbook == null) throw new BridgeException("NO_ACTIVE_WORKBOOK", "Open a workbook first.");
+                var sheet = excel.ActiveSheet;
                 return new DocumentTarget(workbook.Name,
-                    () => DocumentTarget.SameObject(workbook, excel.ActiveWorkbook));
+                    () => DocumentTarget.SameObject(workbook, excel.ActiveWorkbook),
+                    req =>
+                    {
+                        if (!Agent.ToolPolicy.ChangesDocument(req.Action, req.Params) ||
+                            !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet"))) return;
+                        var address = Protocol.GetString(req.Params, "range");
+                        if (address != null && address.IndexOf('!') > 0) return;
+                        switch (req.Action)
+                        {
+                            case "create_sheet": case "rename_sheet": case "delete_sheet": case "edit_worksheet":
+                            case "checkpoint_workbook": case "protect_workbook": case "edit_power_query": return;
+                        }
+                        if (!DocumentTarget.SameObject(sheet, excel.ActiveSheet))
+                            throw new BridgeException("TARGET_CHANGED", "The active worksheet changed. Specify its name or start a new request.");
+                    });
             }, TimeSpan.FromSeconds(60), cancellationToken);
         }
 

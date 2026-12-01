@@ -3,7 +3,7 @@ import {
   loadConnectionConfig,
   saveConnectionConfig,
 } from "@/lib/api/config"
-import { checkHealth, checkExcelMcpInstalled } from "@/services/session.service"
+import { checkHealth } from "@/services/session.service"
 import type { AgentConnectionConfig } from "@/types/session"
 
 
@@ -31,7 +31,6 @@ interface ConnectionState {
   providerModelOutput: string[]
   /** Office app hosting the add-in ("excel" | "word" | "powerpoint"). */
   hostApp: string | null
-  excelMcpInstalled: boolean | null
   lastChecked: number | null
 
   // Actions
@@ -60,7 +59,6 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
   providerModelInput: [],
   providerModelOutput: [],
   hostApp: null,
-  excelMcpInstalled: null,
   lastChecked: null,
 
   setConfig: (patch) => {
@@ -76,10 +74,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
 
   checkHealth: async () => {
     set({ status: "checking" })
-    const [health, mcpInstalled] = await Promise.all([
-      checkHealth(),
-      checkExcelMcpInstalled(),
-    ])
+    const health = await checkHealth()
     if (health) {
       set({
         status: "healthy",
@@ -91,7 +86,6 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
         providerModelInput: health.model_modalities_input ?? [],
         providerModelOutput: health.model_modalities_output ?? [],
         hostApp: health.host_app ?? null,
-        excelMcpInstalled: mcpInstalled,
         lastChecked: Date.now(),
       })
     } else {
@@ -99,7 +93,6 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
         status: "unhealthy",
         providerConfigured: null,
         hostApp: null,
-        excelMcpInstalled: false,
         lastChecked: Date.now(),
       })
     }
@@ -126,7 +119,6 @@ export const selectModelAccepts = (s: ConnectionState) => ({
   audio: s.providerModelInput.includes("audio"),
   pdf: s.providerModelInput.includes("pdf"),
 })
-export const selectExcelMcpInstalled = (s: ConnectionState) => s.excelMcpInstalled
 /** Host Office app id — stable primitive, hook-safe. */
 export const selectHostApp = (s: ConnectionState) => s.hostApp
 

@@ -144,6 +144,7 @@ export interface ProviderModelInfo {
   /** Accepts image inputs (drives whether captures are sent as images). */
   vision: boolean
   /** Non-text input modalities ("image","video","audio","pdf"). */
+  image_support_known?: boolean
   modalities_input?: string[]
   /** Non-text output modalities ("image","audio"). */
   modalities_output?: string[]

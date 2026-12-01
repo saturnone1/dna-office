@@ -10,15 +10,25 @@ namespace AgentOffice.Bridge
         public string Name { get; private set; }
         private readonly Func<bool> _isCurrent;
 
-        internal DocumentTarget(string name, Func<bool> isCurrent)
+        private readonly Action<BridgeRequest> _validateContext;
+
+        internal DocumentTarget(string name, Func<bool> isCurrent, Action<BridgeRequest> validateContext = null)
         {
             Name = name;
             _isCurrent = isCurrent;
+            _validateContext = validateContext;
         }
 
-        internal void Validate()
+        internal void Validate(BridgeRequest request = null)
         {
-            try { if (_isCurrent()) return; }
+            try
+            {
+                if (_isCurrent())
+                {
+                    if (request != null) _validateContext?.Invoke(request);
+                    return;
+                }
+            }
             catch (COMException) { }
             catch (InvalidComObjectException) { }
             throw new BridgeException("DOCUMENT_CHANGED",

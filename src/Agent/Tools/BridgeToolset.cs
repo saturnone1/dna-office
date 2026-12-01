@@ -54,7 +54,9 @@ namespace AgentOffice.Agent.Tools
                 return await ExecuteGenerateImageAsync(call, args, session, ct)
                     .ConfigureAwait(false);
             }
-            if (call.Name == "insert_picture" && session != null)
+            var replacePicture = call.Name == "edit_picture" && string.Equals(
+                Bridge.Protocol.GetString(args, "operation"), "replace", StringComparison.OrdinalIgnoreCase);
+            if ((call.Name == "insert_picture" || replacePicture) && session != null)
             {
                 var injectError = InjectGeneratedImage(session, args, call);
                 if (injectError != null) return injectError;
@@ -137,7 +139,7 @@ namespace AgentOffice.Agent.Tools
             return new Dictionary<string, object>
             {
                 ["id"] = call.Id,
-                ["status"] = "ok",
+                ["status"] = "success",
                 ["summary"] = "Generated " + images.Count + " image(s) with " +
                     ProviderSettings.ImageModel +
                     " — place them with insert_picture (source \"last\"" +
@@ -164,18 +166,33 @@ namespace AgentOffice.Agent.Tools
             string dataUrl = null;
             lock (session.Sync)
             {
+                var source = Bridge.Protocol.GetString(args, "source") ?? "last";
+                var recency = 1;
+                if (!string.Equals(source, "last", StringComparison.OrdinalIgnoreCase) &&
+                    (!int.TryParse(source, out recency) || recency < 1))
+                    return ErrorPayload(call, "Use 'last' or a positive image index.", "INVALID_PARAMS");
                 var count = session.GeneratedImages.Count;
-                if (count > 0)
+                if (recency <= count) dataUrl = session.GeneratedImages[count - recency].DataUrl;
+                else
                 {
-                    var source = args.ContainsKey("source")
-                        ? (args["source"] == null ? "last" : args["source"].ToString())
-                        : "last";
-                    var recency = 1; // "last"
-                    int parsed;
-                    if (int.TryParse(source, out parsed) && parsed >= 1) recency = parsed;
-                    if (recency <= count)
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var image in session.GeneratedImages) seen.Add(image.DataUrl);
+                    recency -= count;
+                    for (int i = session.Messages.Count - 1; i >= 0 && dataUrl == null; i--)
                     {
-                        dataUrl = session.GeneratedImages[count - recency].DataUrl;
+                        var message = session.Messages[i];
+                        if ((message.Role != "assistant" && message.ToolName != "generate_image") ||
+                            !(message.Content is ArrayList parts)) continue;
+                        for (int j = parts.Count - 1; j >= 0; j--)
+                        {
+                            var item = parts[j] as Dictionary<string, object>;
+                            if (item == null || ModelRegistry.GetStr(item, "type") != "image_url") continue;
+                            var image = ModelRegistry.GetDict(item, "image_url");
+                            var url = image == null ? null : ModelRegistry.GetStr(image, "url");
+                            if (url == null || !url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) || !seen.Add(url))
+                                continue;
+                            if (--recency == 0) { dataUrl = url; break; }
+                        }
                     }
                 }
             }
@@ -225,7 +242,7 @@ namespace AgentOffice.Agent.Tools
             return text.Length > 0 ? text : "OK";
         }
 
-/// <summary>When the result carries a capture_range image, extract it as an OpenAI image_url part so the tool message goes.</summary>
+/// <summary>Extract image data as an OpenAI image_url part for the next model request.</summary>
         public static ArrayList ExtractImagePart(Dictionary<string, object> result)
         {
             object dataRaw;
@@ -310,8 +327,7 @@ namespace AgentOffice.Agent.Tools
             else
                 baseList = _powerPointDefinitions ?? (_powerPointDefinitions = BuildPowerPoint());
 
-            // Only PowerPoint can place pictures.
-            if (app != HostApp.PowerPoint || !ProviderSettings.ImageConfigured) return baseList;
+            if (!ProviderSettings.ImageConfigured) return baseList;
             return new ArrayList(baseList) { GenerateImageDefinition() };
         }
 
@@ -354,6 +370,256 @@ namespace AgentOffice.Agent.Tools
         {
             var list = new ArrayList();
 
+            Add(list, "set_slide_layout",
+                "Apply a master custom layout to an existing slide. List layouts with edit_master_layout first.",
+                Props(
+                    P("slide", "integer", "Target slide, defaults to current"),
+                    P("design", "integer", "Design index"),
+                    P("layout", "integer", "Layout index within that design")),
+                Required("design", "layout"));
+            Add(list, "edit_slide_sections",
+                "List, add, rename, move or delete slide sections. Deleting a section keeps its slides.",
+                Props(
+                    P("operation", "string", "list, add, rename, move, or delete"),
+                    P("section", "integer", "Existing section index"),
+                    P("beforeSlide", "integer", "First slide of a new section"),
+                    P("name", "string", "Section name"),
+                    P("destination", "integer", "Destination section position for move")),
+                Required("operation"));
+            Add(list, "find_replace_deck",
+                "Find or replace literal text in slide shapes, grouped shapes and table cells, optionally including speaker notes.",
+                Props(
+                    P("operation", "string", "find or replace"),
+                    P("find", "string", "Literal search text"),
+                    P("replace", "string", "Replacement, may be empty"),
+                    P("firstSlide", "integer", "First slide, defaults to 1"),
+                    P("lastSlide", "integer", "Last slide, defaults to deck end"),
+                    P("matchCase", "boolean", "Match case"),
+                    P("wholeWord", "boolean", "Match whole words"),
+                    P("notes", "boolean", "Include speaker notes")),
+                Required("operation", "find"));
+            Add(list, "edit_slide_playback",
+                "Read or set autoplay, loop, hiding while stopped and rewind for an audio/video shape.",
+                Props(
+                    P("operation", "string", "read or format"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Audio/video shape ID"),
+                    P("autoPlay", "boolean", "Play on slide entry"),
+                    P("loop", "boolean", "Loop until stopped"),
+                    P("hideWhenStopped", "boolean", "Hide while not playing"),
+                    P("rewind", "boolean", "Rewind after playback")),
+                Required("operation", "shapeId"));
+            Add(list, "edit_closed_captions",
+                "Invoke PowerPoint's native caption command for the selected media. Insert opens the file dialog for the user; remove_all removes every caption track.",
+                Props(
+                    P("operation", "string", "insert (opens native file chooser) or remove_all"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Audio/video shape ID")),
+                Required("operation", "shapeId"));
+
+            Add(list, "edit_shape_action",
+                "Set a shape's safe slide-show action for click or hover, including web links and slide navigation.",
+                Props(
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Shape ID from read_slide"),
+                    P("trigger", "string", "click or hover"),
+                    P("action", "string", "none, link, slide, next, previous, first, or last"),
+                    P("address", "string", "http, https or mailto destination for link"),
+                    P("targetSlide", "integer", "Destination slide number for slide")),
+                Required("shapeId", "trigger", "action"));
+            Add(list, "edit_smartart",
+                "List SmartArt layouts, insert SmartArt or list/edit its nodes.",
+                Props(
+                    P("operation", "string", "layouts, create, read, set_text, add_node, or delete_node"),
+                    P("layout", "integer", "SmartArt layout index for create or first index for layouts"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "SmartArt ID"),
+                    P("node", "integer", "Node index from read"),
+                    P("position", "string", "child or after for add_node"),
+                    P("text", "string", "New node text")),
+                Required("operation"));
+            Add(list, "edit_slide_media",
+                "Embed audio/video from a local path, trim it, or delete a media shape.",
+                Props(
+                    P("operation", "string", "insert, trim, or delete"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Existing media shape ID"),
+                    P("path", "string", "Existing audio/video path for insert"),
+                    P("startMs", "integer", "Trim start in milliseconds (zero based)"),
+                    P("endMs", "integer", "Trim end in milliseconds"),
+                    P("left", "number", "Left position"),
+                    P("top", "number", "Top position"),
+                    P("width", "number", "Width in points"),
+                    P("height", "number", "Height in points")),
+                Required("operation"));
+            Add(list, "import_slides",
+                "Copy a range of slides into the active presentation from a .pptx file.",
+                Props(
+                    P("path", "string", "Existing source PPTX file path"),
+                    P("afterSlide", "integer", "Insert after this destination slide (default last)"),
+                    P("start", "integer", "First source slide"),
+                    P("end", "integer", "Last source slide (default first)")),
+                Required("path", "start"));
+            Add(list, "format_slide_table",
+                "Split a merged table cell, set a column width, or format a specific cell border.",
+                Props(
+                    P("operation", "string", "split, width, or border"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Table ID"),
+                    P("row", "integer", "Cell row for split or border"),
+                    P("column", "integer", "Table cell or width column"),
+                    P("rows", "integer", "Number of rows for split"),
+                    P("columns", "integer", "Number of columns for split"),
+                    P("width", "number", "Column width in points"),
+                    P("edge", "string", "Border constant e.g. ppBorderTop"),
+                    P("color", "string", "Border color in #RRGGBB"),
+                    P("weight", "number", "Border weight in points"),
+                    P("visible", "boolean", "Show or hide border")),
+                Required("operation", "shapeId", "column"));
+            Add(list, "format_slide_chart",
+                "Format a chart series, its data labels, or the primary axis scale, tick labels and gridlines.",
+                Props(
+                    P("operation", "string", "series, axis, or labels"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Chart ID"),
+                    P("series", "integer", "Series index"),
+                    P("fill", "string", "Series fill color in #RRGGBB"),
+                    P("line", "string", "Series line color"),
+                    P("weight", "number", "Line width in points"),
+                    P("axis", "string", "category or value"),
+                    P("numberFormat", "string", "Tick labels number format"),
+                    P("min", "number", "Value-axis minimum"),
+                    P("max", "number", "Value-axis maximum"),
+                    P("majorUnit", "number", "Value-axis tick spacing"),
+                    P("majorGridlines", "boolean", "Set major gridline visibility"),
+                    P("minorGridlines", "boolean", "Set minor gridline visibility"),
+                    P("visible", "boolean", "Show or hide data labels"),
+                    P("showValue", "boolean", "Show values in data labels"),
+                    P("showCategory", "boolean", "Show categories in data labels"),
+                    P("showSeries", "boolean", "Show series names in data labels")),
+                Required("operation", "shapeId"));
+
+            Add(list, "edit_chart",
+                "Create a chart or edit an existing chart's title, primary axis titles and legend. Set its embedded values with edit_chart_data.",
+                Props(
+                    P("operation", "string", "create or format"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Chart ID for format"),
+                    P("chartType", "string", "Office chart constant e.g. xlColumnClustered, xlLine or xlPie"),
+                    P("title", "string", "Title (empty clears)"),
+                    P("xTitle", "string", "Primary category axis title"),
+                    P("yTitle", "string", "Primary value axis title"),
+                    P("legend", "boolean", "Show or hide legend"),
+                    P("legendPosition", "string", "Office constant e.g. xlLegendPositionRight"),
+                    P("left", "number", "Left in points"),
+                    P("top", "number", "Top in points"),
+                    P("width", "number", "Width in points"),
+                    P("height", "number", "Height in points")),
+                Required("operation"));
+            Add(list, "edit_slide_table",
+                "Insert or delete a row/column or merge rectangular cells in an existing slide table.",
+                Props(
+                    P("operation", "string", "insert, delete, or merge"),
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Table shape ID"),
+                    P("axis", "string", "rows or columns"),
+                    P("index", "integer", "Position, insert before or count + 1 to append"),
+                    P("row", "integer", "First merge row"),
+                    P("column", "integer", "First merge column"),
+                    P("endRow", "integer", "Last merge row"),
+                    P("endColumn", "integer", "Last merge column")),
+                Required("operation", "shapeId"));
+            Add(list, "format_shape_paragraphs",
+                "Align or set bullets/numbering in a shape's paragraphs. Shape may be inside a group.",
+                Props(
+                    P("slide", "integer", "Target slide"),
+                    P("shapeId", "integer", "Shape ID from read_slide"),
+                    P("first", "integer", "First paragraph (default 1)"),
+                    P("last", "integer", "Last paragraph (default first)"),
+                    P("alignment", "string", "Office constant e.g. ppAlignCenter"),
+                    P("bullet", "string", "none, bullet, or number")),
+                Required("shapeId"));
+            Add(list, "edit_master_layout",
+                "List/add/rename/delete layouts, read placeholders, edit or remove a placeholder, or restore a removed built-in placeholder when supported by PowerPoint.",
+                Props(
+                    P("operation", "string", "list, read, add, rename, delete, edit_placeholder, or restore_placeholder"),
+                    P("design", "integer", "Design index from edit_slide_master list"),
+                    P("layout", "integer", "Layout index"),
+                    P("name", "string", "Layout name for add/rename"),
+                    P("shapeId", "integer", "Existing placeholder ID"),
+                    P("placeholderType", "string", "Office constant e.g. ppPlaceholderTitle for restore"),
+                    P("remove", "boolean", "Delete the specified placeholder"),
+                    P("left", "number", "Left in points"),
+                    P("top", "number", "Top in points"),
+                    P("width", "number", "Width in points"),
+                    P("height", "number", "Height in points")),
+                Required("operation", "design"));
+
+            Add(list, "arrange_shapes",
+                "Arrange top-level shapes by IDs returned by read_slide. Grouping changes IDs.",
+                Props(
+                    P("operation", "string", "align, distribute, group, or ungroup"),
+                    PArray("shapeIds", "integer", "Distinct shape IDs"),
+                    P("slide", "integer", "Slide number, defaults to current"),
+                    P("alignment", "string", "Align: msoAlignLefts, msoAlignCenters, msoAlignRights, msoAlignTops, msoAlignMiddles, or msoAlignBottoms"),
+                    P("direction", "string", "Distribute: msoDistributeHorizontally or msoDistributeVertically"),
+                    P("relativeToSlide", "boolean", "Use the slide edges instead of the selection bounds")),
+                Required("operation", "shapeIds"));
+            Add(list, "edit_picture",
+                "Crop a standalone embedded picture or replace it with a file or generated picture. Replacement preserves crop framing, layer and supported formatting, and creates a new shape ID. Animated slides and linked pictures are restricted.",
+                Props(
+                    P("operation", "string", "crop or replace"),
+                    P("shapeId", "integer", "Picture shape ID"),
+                    P("slide", "integer", "Slide number, defaults to current"),
+                    P("cropLeft", "number", "Left crop in points"),
+                    P("cropRight", "number", "Right crop in points"),
+                    P("cropTop", "number", "Top crop in points"),
+                    P("cropBottom", "number", "Bottom crop in points"),
+                    P("path", "string", "Replacement image file path"),
+                    P("source", "string", "Generated image selection, last by default or recency index")),
+                Required("operation", "shapeId"));
+            Add(list, "edit_chart_data",
+                "Read or write a range in a PowerPoint chart's embedded data workbook. The Office editor may open the embedded data window. Read before writing.",
+                Props(
+                    P("operation", "string", "read or write"),
+                    P("shapeId", "integer", "Chart shape ID from read_slide"),
+                    P("slide", "integer", "Slide number, defaults to current"),
+                    P("worksheet", "integer", "Embedded worksheet index, defaults to 1"),
+                    P("range", "string", "Contiguous A1 range such as A1:C5, at most 1000 cells"),
+                    PRows("values", "New cell values in rows matching the range. Numbers as numbers, text as literal text, null clears.", allowNull: true)),
+                Required("operation", "shapeId", "range"));
+            Add(list, "edit_animation",
+                "List, add, change timing or remove main-sequence shape animations. Read the list before updating or removing an effect.",
+                Props(
+                    P("operation", "string", "list, add, update, or remove"),
+                    P("slide", "integer", "Slide number, defaults to current"),
+                    P("shapeId", "integer", "Target shape ID for add"),
+                    P("effect", "string", "Office effect for add, e.g. msoAnimEffectAppear or msoAnimEffectFade"),
+                    P("trigger", "string", "msoAnimTriggerOnPageClick, msoAnimTriggerWithPrevious, or msoAnimTriggerAfterPrevious"),
+                    P("seconds", "number", "Duration in seconds, optional"),
+                    P("delaySeconds", "number", "Delay before the effect in seconds"),
+                    P("index", "integer", "Existing animation index for update or remove")),
+                Required("operation"));
+            Add(list, "edit_transition",
+                "Set or clear the entry transition for one slide.",
+                Props(
+                    P("slide", "integer", "Slide number, defaults to current"),
+                    P("effect", "string", "Office transition constant such as ppEffectFade or ppEffectNone"),
+                    P("advanceSeconds", "number", "Optional automatic advance time in seconds"),
+                    P("advanceOnClick", "boolean", "Optional click-to-advance setting")),
+                Required("effect"));
+            Add(list, "edit_slide_master",
+                "List master designs or edit the master background and title font. Edits can affect all slides inheriting the selected design.",
+                Props(
+                    P("operation", "string", "list or edit"),
+                    P("design", "integer", "Design index from list"),
+                    P("background", "string", "Solid background color in #RRGGBB"),
+                    P("titleColor", "string", "Master title font color in #RRGGBB"),
+                    P("titleSize", "number", "Master title font size in points"),
+                    P("bodyColor", "string", "Master body level-1 font color in #RRGGBB"),
+                    P("bodySize", "number", "Master body level-1 font size in points")),
+                Required("operation"));
+
             Add(list, "read_presentation_snapshot",
                 "Overview of the active presentation: name, slide count, slide size, current slide, and a per-slide outline (layout, title, shape count). Cheap — call it to orient yourself before reading or editing.",
                 Props(), NoRequired());
@@ -362,6 +628,38 @@ namespace AgentOffice.Agent.Tools
                 Props(
                     P("slide", "number", "Slide number, 1-based (default: the current slide)")),
                 NoRequired());
+            Add(list, "capture_slide",
+                "Render a slide to PNG for visual inspection, including pictures and formatting. Only use when the user's request calls for inspecting the slide visually.",
+                Props(P("slide", "number", "Slide number, 1-based (default: current slide)")),
+                NoRequired());
+            Add(list, "edit_shape",
+                "Edit an existing shape by the ID returned by read_slide. Also edits text/font/fill of a table cell when row and column are supplied. Set only the properties the user wants changed.",
+                Props(
+                    P("slide", "number", "Slide number, 1-based (default: current slide)"),
+                    P("shapeId", "number", "Shape ID from read_slide"),
+                    P("row", "number", "Table cell row (1-based, requires column)"),
+                    P("column", "number", "Table cell column (1-based, requires row)"),
+                    P("delete", "boolean", "Delete the shape instead of editing it; destructive, confirm with the user"),
+                    P("text", "string", "Replacement text; empty clears text"),
+                    P("fill", "string", "Solid fill, e.g. #163A63"),
+                    P("lineColor", "string", "Outline color, e.g. #163A63"),
+                    P("fontColor", "string", "Text color, e.g. #FFFFFF"),
+                    P("fontSize", "number", "Font size in points"),
+                    P("left", "number", "Left edge in points"),
+                    P("top", "number", "Top edge in points"),
+                    P("width", "number", "Width in points"),
+                    P("height", "number", "Height in points")),
+                Required("shapeId"));
+            Add(list, "set_slide_background",
+                "Set the solid background color of one slide.",
+                Props(P("slide", "number", "Slide number, 1-based (default: current slide)"),
+                      P("color", "string", "Solid background color, e.g. #163A63")),
+                Required("color"));
+            Add(list, "move_slide",
+                "Move a slide to a different position in the active presentation.",
+                Props(P("slide", "number", "Slide number, 1-based (default: current slide)"),
+                      P("position", "number", "Destination slide number, 1-based")),
+                Required("position"));
             Add(list, "add_slide",
                 "Add a slide with a layout, optionally setting its title and body text.",
                 Props(
@@ -467,6 +765,187 @@ namespace AgentOffice.Agent.Tools
         {
             var list = new ArrayList();
 
+            Add(list, "edit_word_style",
+                "List Word styles or create and update custom paragraph/character styles.",
+                Props(
+                    P("operation", "string", "list, add, or update"),
+                    P("start", "integer", "First list index"),
+                    P("name", "string", "Custom style name"),
+                    P("type", "string", "paragraph or character when adding"),
+                    P("fontName", "string", "Font family"),
+                    P("fontSize", "number", "Font size in points"),
+                    P("fontColor", "string", "Hex font color"),
+                    P("bold", "boolean", "Set bold"),
+                    P("alignment", "string", "Paragraph alignment constant for paragraph styles")),
+                Required("operation"));
+            Add(list, "edit_word_picture",
+                "List existing pictures or change size, cropping and floating position/wrapping.",
+                Props(
+                    P("operation", "string", "list or format"),
+                    P("scope", "string", "inline or floating"),
+                    P("index", "integer", "Picture index from list"),
+                    P("width", "number", "Width in points"),
+                    P("height", "number", "Height in points"),
+                    P("left", "number", "Floating left position"),
+                    P("top", "number", "Floating top position"),
+                    P("cropLeft", "number", "Left crop in points"),
+                    P("cropTop", "number", "Top crop in points"),
+                    P("cropRight", "number", "Right crop in points"),
+                    P("cropBottom", "number", "Bottom crop in points"),
+                    P("wrap", "string", "Floating wrap constant such as wdWrapSquare")),
+                Required("operation", "scope"));
+            Add(list, "compare_word_documents",
+                "Compare or merge two open Word documents and create a new result with tracked changes. The active document is the original.",
+                Props(
+                    P("operation", "string", "compare or merge"),
+                    P("revision", "string", "Name or full path of the other open Word document")),
+                Required("operation", "revision"));
+            Add(list, "edit_table_of_figures",
+                "List or insert a table of figures/tables, or update/delete an existing one.",
+                Props(
+                    P("operation", "string", "list, add, update, or delete"),
+                    P("kind", "string", "figure or table for add"),
+                    P("index", "integer", "Existing index for update/delete"),
+                    P("startParagraph", "integer", "Insertion paragraph, defaults to selection")),
+                Required("operation"));
+            Add(list, "edit_bibliography",
+                "Manage document-local book/article sources and insert or refresh citations and bibliography fields.",
+                Props(
+                    P("operation", "string", "list, add_source, delete_source, cite, insert_bibliography, or refresh"),
+                    P("tag", "string", "Unique source tag"),
+                    P("type", "string", "book or article for add_source"),
+                    P("title", "string", "Book or article title"),
+                    P("authorLast", "string", "Author surname"),
+                    P("authorFirst", "string", "Author given name"),
+                    P("year", "integer", "Publication year"),
+                    P("venue", "string", "Publisher or journal name"),
+                    P("startParagraph", "integer", "Insertion paragraph for cite or insert_bibliography, defaults to selection")),
+                Required("operation"));
+
+            Add(list, "edit_word_links",
+                "Manage bookmarks, web links, bookmark-backed cross-references and endnotes.",
+                Props(
+                    P("kind", "string", "bookmark, hyperlink, cross_reference, or endnote"),
+                    P("operation", "string", "list, add, update, or delete"),
+                    P("name", "string", "Bookmark name"),
+                    P("index", "integer", "Existing link, cross-reference or endnote index"),
+                    P("address", "string", "http, https or mailto destination"),
+                    P("text", "string", "Link display text or endnote text"),
+                    P("startParagraph", "integer", "First paragraph or insertion anchor (default selection)"),
+                    P("endParagraph", "integer", "Last selected paragraph"),
+                    P("hyperlink", "boolean", "Make a cross-reference clickable")),
+                Required("kind", "operation"));
+            Add(list, "edit_word_layout",
+                "Read or format one section, or insert a section break at a paragraph/selection.",
+                Props(
+                    P("operation", "string", "read, format, or insert_break"),
+                    P("section", "integer", "Section number for read or format"),
+                    P("orientation", "string", "wdOrientPortrait or wdOrientLandscape"),
+                    P("top", "number", "Top margin in points"),
+                    P("bottom", "number", "Bottom margin in points"),
+                    P("left", "number", "Left margin in points"),
+                    P("right", "number", "Right margin in points"),
+                    P("columns", "integer", "Number of text columns"),
+                    P("breakType", "string", "next_page, continuous, even_page or odd_page"),
+                    P("startParagraph", "integer", "Anchor paragraph for insert_break, defaults to selection")),
+                Required("operation"));
+            Add(list, "edit_content_control",
+                "List or edit Word content controls. Supports adding plain text, rich text and checkboxes. Delete leaves the content intact.",
+                Props(
+                    P("operation", "string", "list, add, update, or delete"),
+                    P("index", "integer", "Existing control index"),
+                    P("type", "string", "text, rich_text, or checkbox for a new control"),
+                    P("title", "string", "Control title"),
+                    P("tag", "string", "Control tag"),
+                    P("text", "string", "Text control content"),
+                    P("checked", "boolean", "Checkbox state"),
+                    P("startParagraph", "integer", "First paragraph for add, defaults to selection"),
+                    P("endParagraph", "integer", "Last selected paragraph")),
+                Required("operation"));
+
+            Add(list, "manage_comments",
+                "List existing comments, reply, resolve, reopen or delete one comment.",
+                Props(
+                    P("operation", "string", "list, reply, resolve, reopen, or delete"),
+                    P("start", "integer", "First comment to list"),
+                    P("index", "integer", "Current comment index from list"),
+                    P("text", "string", "Reply text")),
+                Required("operation"));
+            Add(list, "format_word_table",
+                "Split a cell, change a column width or set table borders.",
+                Props(
+                    P("operation", "string", "split, width, or borders"),
+                    P("table", "integer", "Table index in document order"),
+                    P("row", "integer", "Cell row for split"),
+                    P("column", "integer", "Column for split or width"),
+                    P("rows", "integer", "Number of new rows"),
+                    P("columns", "integer", "Number of new columns"),
+                    P("width", "number", "Column width in points"),
+                    P("style", "string", "Border style constant e.g. wdLineStyleSingle"),
+                    P("edge", "string", "outer, inner, or all"),
+                    P("color", "string", "Border color in #RRGGBB")),
+                Required("operation", "table"));
+            Add(list, "edit_word_reference",
+                "Add/read/update/delete a table of contents, caption or footnote. Updating a TOC refreshes it. Captions use a body paragraph number.",
+                Props(
+                    P("operation", "string", "add, read, update, or delete"),
+                    P("kind", "string", "toc, caption, or footnote"),
+                    P("index", "integer", "Existing TOC or footnote index"),
+                    P("start", "integer", "First footnote to list"),
+                    P("startParagraph", "integer", "Caption paragraph or insertion anchor. TOC and footnote insert at current selection if omitted."),
+                    P("firstLevel", "integer", "First TOC heading level (default 1)"),
+                    P("lastLevel", "integer", "Last TOC heading level (default 3)"),
+                    P("label", "string", "Caption label constant wdCaptionFigure, wdCaptionTable or wdCaptionEquation"),
+                    P("above", "boolean", "Place caption above target"),
+                    P("text", "string", "Caption or footnote text")),
+                Required("operation", "kind"));
+
+            Add(list, "edit_table_structure",
+                "Insert or delete one Word table row/column or merge rectangular cells in a uniform table.",
+                Props(
+                    P("operation", "string", "insert, delete, or merge"),
+                    P("table", "integer", "Table number in document order"),
+                    P("axis", "string", "rows or columns for insert/delete"),
+                    P("index", "integer", "One-based position. Insert before this position, or count+1 to append"),
+                    P("row", "integer", "Top row for merge"),
+                    P("column", "integer", "Left column for merge"),
+                    P("endRow", "integer", "Bottom row for merge"),
+                    P("endColumn", "integer", "Right column for merge")),
+                Required("operation", "table"));
+            Add(list, "edit_list",
+                "Apply or remove a basic bulleted or numbered list.",
+                Props(
+                    P("kind", "string", "bullets, numbering, remove, multilevel, or restart"),
+                    P("level", "integer", "Multilevel list or restart level (defaults to 1)"),
+                    P("startParagraph", "integer", "First paragraph, defaults to selection"),
+                    P("endParagraph", "integer", "Last paragraph, defaults to first")),
+                Required("kind"));
+            Add(list, "edit_header_footer",
+                "Read a section header/footer, replace its contents with plain text, or add a page number. Replacing text removes existing fields and objects in the specified story.",
+                Props(
+                    P("operation", "string", "read, enable, replace_text, or add_page_number"),
+                    P("area", "string", "header or footer"),
+                    P("variant", "string", "primary, first, or even"),
+                    P("section", "integer", "One-based section number"),
+                    P("text", "string", "New plain text for replace_text"),
+                    P("alignment", "string", "Optional page number alignment, e.g. wdAlignPageNumberCenter"),
+                    P("unlink", "boolean", "Break previous section link explicitly before editing")),
+                Required("operation", "area", "variant", "section"));
+            Add(list, "add_comment",
+                "Add a comment anchored to the selected text or specified paragraphs.",
+                Props(
+                    P("text", "string", "Comment text"),
+                    P("startParagraph", "integer", "First paragraph, defaults to selection"),
+                    P("endParagraph", "integer", "Last paragraph, defaults to first")),
+                Required("text"));
+            Add(list, "edit_revisions",
+                "List main-document revisions, turn Track Changes on/off, or accept/reject one selected revision.",
+                Props(
+                    P("operation", "string", "list, enable, disable, accept, or reject"),
+                    P("start", "integer", "Start listing at this index, defaults to 1"),
+                    P("index", "integer", "Current revision index for accept/reject")),
+                Required("operation"));
+
             Add(list, "read_document_snapshot",
                 "Overview of the active Word document: name, word/paragraph counts, current selection and the heading outline. Cheap — call it to orient yourself before reading or editing.",
                 Props(), NoRequired());
@@ -491,6 +970,34 @@ namespace AgentOffice.Agent.Tools
                     P("matchCase", "boolean", "Case-sensitive search (default: false)"),
                     P("all", "boolean", "Replace every occurrence (default: true) or just the first")),
                 Required("find", "replace"));
+            Add(list, "insert_picture",
+                "Insert an inline picture in Word from a generated image or a file.",
+                Props(P("source", "string", "Generated image selector, last (default) or recency index"),
+                      P("path", "string", "Existing image file path (overrides source)"),
+                      P("position", "string", "end (default) or at the start of the current selection")),
+                NoRequired());
+            Add(list, "edit_table_cell",
+                "Read or edit one existing Word table cell. With no edit arguments, returns the current text.",
+                Props(P("table", "number", "Table number, 1-based in document order"),
+                      P("row", "number", "Row number, 1-based"),
+                      P("column", "number", "Column number, 1-based"),
+                      P("text", "string", "Replacement cell text"),
+                      P("fill", "string", "Cell background color, e.g. #163A63"),
+                      P("fontColor", "string", "Cell text color, e.g. #FFFFFF")),
+                Required("table", "row", "column"));
+            Add(list, "format_text",
+                "Format selected text or paragraphs with color, shading, fonts, alignment or line spacing.",
+                Props(
+                    P("fontColor", "string", "Text color, e.g. #163A63"),
+                    P("shading", "string", "Background shading color, e.g. #FFF2CC"),
+                    P("fontName", "string", "Font family"),
+                    P("fontSize", "number", "Font size in points"),
+                    P("bold", "boolean", "Set or clear bold"),
+                    P("alignment", "string", "Word paragraph alignment e.g. wdAlignParagraphCenter"),
+                    P("lineSpacing", "number", "Exact line spacing in points"),
+                    P("startParagraph", "number", "First paragraph, 1-based (default: current selection)"),
+                    P("endParagraph", "number", "Last paragraph, inclusive (default: same as startParagraph)")),
+                NoRequired());
             Add(list, "apply_style",
                 "Apply a paragraph style to a paragraph range, or to the current selection when no range is given.",
                 Props(
@@ -520,12 +1027,233 @@ namespace AgentOffice.Agent.Tools
         {
             var list = new ArrayList();
 
+            Add(list, "split_cell_text",
+                "Split literal text from one column into separate columns. Refuses to overwrite existing data unless explicitly requested.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "Source range in one column"),
+                    P("delimiter", "string", "Literal delimiter character or string"),
+                    P("destination", "string", "Top-left output cell on the same sheet"),
+                    P("trim", "boolean", "Trim whitespace from pieces"),
+                    P("overwrite", "boolean", "Allow replacement of existing destination data")),
+                Required("range", "delimiter", "destination"));
+            Add(list, "fill_range",
+                "Fill from the top row or left column, or generate a linear, growth or date series.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "Entire range to fill including source"),
+                    P("operation", "string", "down, right, or series"),
+                    P("direction", "string", "down or right for series"),
+                    P("seriesType", "string", "linear, growth, or date"),
+                    P("step", "number", "Series step, defaults to 1"),
+                    P("stop", "number", "Optional series stop value"),
+                    P("dateUnit", "string", "Date interval constant xlDay, xlWeekday, xlMonth, or xlYear")),
+                Required("range", "operation"));
+            Add(list, "edit_range_outline",
+                "Group, ungroup, hide or show whole rows/columns, or show a worksheet outline level.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "Contiguous range selecting the rows or columns"),
+                    P("operation", "string", "group, ungroup, hide, show, or show_level"),
+                    P("axis", "string", "rows or columns"),
+                    P("level", "integer", "Outline depth for show_level, 1 to 8")),
+                Required("operation", "axis"));
+            Add(list, "edit_table_columns",
+                "List table columns, resize a table without moving its header, or add, rename and delete columns.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("table", "string", "Existing Excel table name"),
+                    P("operation", "string", "list, resize, add_column, rename_column, or delete_column"),
+                    P("range", "string", "New contiguous range for resize"),
+                    P("index", "integer", "Column position for add/rename/delete"),
+                    P("name", "string", "New column name")),
+                Required("operation", "table"));
+            Add(list, "edit_sheet_link",
+                "Read, set, or remove the native hyperlink of one cell.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "Hyperlink cell"),
+                    P("operation", "string", "read, set, or delete"),
+                    P("address", "string", "Web or mailto URL (external link)"),
+                    P("targetSheet", "string", "Destination worksheet for internal link"),
+                    P("targetCell", "string", "Destination cell for internal link"),
+                    P("text", "string", "Optional display text")),
+                Required("operation", "range"));
+
+            Add(list, "copy_range",
+                "Copy a contiguous range to a top-left destination. Formula mode uses relative references and includes source constants.",
+                Props(
+                    P("range", "string", "Source A1 range"),
+                    P("sheet", "string", "Source worksheet"),
+                    P("destination", "string", "Destination top-left cell"),
+                    P("destinationSheet", "string", "Destination worksheet, defaults to source"),
+                    P("mode", "string", "all, values, formulas, or formats")),
+                Required("range", "destination", "mode"));
+            Add(list, "manage_names",
+                "List workbook names or add, update, or delete a workbook-level range name.",
+                Props(
+                    P("operation", "string", "list, add, update, or delete"),
+                    P("name", "string", "Workbook-level defined name"),
+                    P("sheet", "string", "Worksheet for named range"),
+                    P("range", "string", "A1 range for add or update"),
+                    P("start", "integer", "First result index for listing")),
+                Required("operation"));
+            Add(list, "find_replace_range",
+                "Find or replace literal text constants. Set scope to formulas explicitly to search or edit formula expressions.",
+                Props(
+                    P("operation", "string", "find or replace"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "A1 range"),
+                    P("find", "string", "Literal search text"),
+                    P("scope", "string", "text (default, text constants only) or formulas (formula expressions)"),
+                    P("replace", "string", "Replacement text, can be empty"),
+                    P("wholeCell", "boolean", "Match whole cell"),
+                    P("matchCase", "boolean", "Match case")),
+                Required("operation", "range", "find"));
+            Add(list, "remove_duplicates",
+                "Remove duplicate records within a contiguous range using selected key columns.",
+                Props(
+                    P("sheet", "string", "Worksheet name"),
+                    P("range", "string", "A1 range"),
+                    PArray("columns", "integer", "Relative column positions, defaults to all columns"),
+                    P("header", "boolean", "First row is a header")),
+                Required("range"));
+            Add(list, "freeze_worksheet",
+                "Freeze a specified number of top rows and/or left columns, or unfreeze panes. Requires that worksheet to be active.",
+                Props(
+                    P("operation", "string", "freeze or unfreeze"),
+                    P("sheet", "string", "Active worksheet name"),
+                    P("rows", "integer", "Number of top rows"),
+                    P("columns", "integer", "Number of left columns")),
+                Required("operation"));
+
+            Add(list, "sort_range",
+                "Sort a contiguous range by one column, keeping each row together.",
+                Props(
+                    P("range", "string", "A1 range"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("column", "integer", "Relative column index within range"),
+                    P("order", "string", "ascending or descending"),
+                    P("column2", "integer", "Optional second sort key"),
+                    P("order2", "string", "Second order: ascending or descending"),
+                    P("column3", "integer", "Optional third sort key"),
+                    P("order3", "string", "Third order: ascending or descending"),
+                    P("header", "boolean", "First row is a header")),
+                Required("range", "column", "order"));
+            Add(list, "filter_range",
+                "Apply or clear a filter in a specific AutoFilter range.",
+                Props(
+                    P("operation", "string", "apply or clear"),
+                    P("range", "string", "A1 range including headers"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("column", "integer", "Column position within range"),
+                    P("criteria", "string", "Excel filter criterion e.g. >10"),
+                    P("criteria2", "string", "Optional second criterion for this column"),
+                    P("join", "string", "and or or, if criteria2 is provided")),
+                Required("operation", "range"));
+            Add(list, "clear_range",
+                "Clear specific data from a range. Use a recovery copy first for important data.",
+                Props(
+                    P("range", "string", "A1 range"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("mode", "string", "contents, values (constants only), formulas, or formats")),
+                Required("range", "mode"));
+            Add(list, "edit_worksheet",
+                "Duplicate, move, hide or show a worksheet in the same workbook.",
+                Props(
+                    P("operation", "string", "copy, move, hide, or show"),
+                    P("sheet", "string", "Source worksheet name"),
+                    P("anchor", "string", "Destination worksheet for copy/move"),
+                    P("after", "boolean", "Place after instead of before anchor")),
+                Required("operation", "sheet"));
+            Add(list, "visual_conditional_format",
+                "Add/update a color scale, data bar or icon set. Use conditional_format to list/delete rules.",
+                Props(
+                    P("operation", "string", "add or update"),
+                    P("kind", "string", "scale, bar, or icons"),
+                    P("range", "string", "Full A1 range of rule"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("index", "integer", "Existing rule index for update"),
+                    P("low", "string", "Low scale color in #RRGGBB"),
+                    P("mid", "string", "Midpoint color (3-color scale)"),
+                    P("high", "string", "High scale color"),
+                    P("color", "string", "Data bar color"),
+                    P("iconSet", "string", "Office icon set constant e.g. xl3TrafficLights1"),
+                    P("showValue", "boolean", "Show values alongside bars or icons"),
+                    P("reverse", "boolean", "Reverse icon order")),
+                Required("operation", "kind", "range"));
+            Add(list, "edit_pivot",
+                "List or refresh existing pivot tables, change field orientation or change a data field aggregation.",
+                Props(
+                    P("operation", "string", "list, refresh, field, or aggregate"),
+                    P("sheet", "string", "Worksheet name"),
+                    P("name", "string", "Pivot table name"),
+                    P("field", "string", "Field name or data field caption"),
+                    P("orientation", "string", "Office pivot orientation e.g. xlRowField or xlHidden"),
+                    P("function", "string", "Office aggregation e.g. xlSum or xlCount")),
+                Required("operation"));
+            Add(list, "edit_power_query",
+                "List, read, replace the M definition or request refresh of a named Power Query.",
+                Props(
+                    P("operation", "string", "list, read, update, or refresh"),
+                    P("name", "string", "Existing query name"),
+                    P("formula", "string", "Complete updated Power Query M expression")),
+                Required("operation"));
+            Add(list, "checkpoint_workbook",
+                "Save a separate recovery copy without changing the active workbook. Only use a destination the user provided.",
+                Props(
+                    P("path", "string", "User-chosen absolute path with same Excel file extension. Must not exist.")),
+                Required("path"));
+
+            Add(list, "merge_cells",
+                "Merge a contiguous cell range or undo its merges. Merge is refused if other cells contain data.",
+                Props(
+                    P("operation", "string", "merge or unmerge"),
+                    P("range", "string", "Contiguous A1 range"),
+                    P("sheet", "string", "Worksheet name, defaults to active")),
+                Required("operation", "range"));
+            Add(list, "edit_sheet_axis",
+                "Insert or delete entire worksheet rows or columns selected by the given A1 range.",
+                Props(
+                    P("operation", "string", "insert or delete"),
+                    P("axis", "string", "rows or columns"),
+                    P("range", "string", "Contiguous A1 range selecting the rows/columns, e.g. A4:A6"),
+                    P("sheet", "string", "Worksheet name, defaults to active")),
+                Required("operation", "axis", "range"));
+            Add(list, "conditional_format",
+                "List conditional format rules, add/update a formula or cell-value rule, or delete one selected rule. For update/delete use the full appliesTo range.",
+                Props(
+                    P("operation", "string", "list, add, update, or delete"),
+                    P("range", "string", "Contiguous A1 range"),
+                    P("sheet", "string", "Worksheet name, defaults to active"),
+                    P("index", "integer", "Rule index from list, for update/delete"),
+                    P("type", "string", "xlExpression or xlCellValue when adding or changing formula; omit to update formatting/stopIfTrue only"),
+                    P("comparison", "string", "For cell values e.g. xlGreater, xlEqual, or xlBetween"),
+                    P("formula1", "string", "Formula or first threshold"),
+                    P("formula2", "string", "Second threshold for between comparisons"),
+                    P("stopIfTrue", "boolean", "Stop after this matching rule (new rules default false)"),
+                    P("fill", "string", "Optional matching fill in #RRGGBB"),
+                    P("fontColor", "string", "Optional matching font color in #RRGGBB")),
+                Required("operation", "range"));
+            Add(list, "edit_validation",
+                "Add, update, or remove a data validation rule on a range.",
+                Props(
+                    P("operation", "string", "read, add, update, or delete"),
+                    P("range", "string", "Contiguous A1 range"),
+                    P("sheet", "string", "Worksheet name, defaults to active"),
+                    P("type", "string", "xlValidateList, xlValidateCustom, xlValidateWholeNumber, xlValidateDecimal, xlValidateDate, xlValidateTime, or xlValidateTextLength"),
+                    P("comparison", "string", "Required for numeric/date/time/length rules, e.g. xlBetween or xlGreaterEqual"),
+                    P("formula1", "string", "List values or range, formula, or first threshold"),
+                    P("formula2", "string", "Second threshold when comparison is xlBetween or xlNotBetween")),
+                Required("operation", "range"));
+
             // ---- Core (17) ----
             Add(list, "read_range",
                 "Read cell values from a range (2D array). Omit sheet/range to read the active sheet's used range.",
                 Props(
                     P("sheet", "string", "Worksheet name (default: active sheet)"),
-                    P("range", "string", "A1-style range, e.g. \"A1:D20\" (default: used range)")),
+                    P("range", "string", "A1-style range, e.g. \"A1:D20\" (default: used range)"),
+                    P("includeFormulas", "boolean", "Also return the formula expressions or original constants")),
                 NoRequired());
             Add(list, "read_sheet_names",
                 "List all worksheet names in the active workbook.",
@@ -567,6 +1295,13 @@ namespace AgentOffice.Agent.Tools
                 "Remove a worksheet. Destructive — confirm with the user first.",
                 Props(P("name", "string", "Name of the sheet to delete")),
                 Required("name"));
+            Add(list, "insert_picture",
+                "Insert an embedded picture anchored to a cell in Excel from a generated image or a file.",
+                Props(P("source", "string", "Generated image selector, last (default) or recency index"),
+                      P("path", "string", "Existing image file path (overrides source)"),
+                      P("sheet", "string", "Worksheet name (default: active worksheet)"),
+                      P("cell", "string", "Anchor cell, e.g. B2 (default: A1)")),
+                NoRequired());
             Add(list, "format_range",
                 "Apply formatting to a range (any combination of the options).",
                 Props(
@@ -642,7 +1377,7 @@ namespace AgentOffice.Agent.Tools
                 "Check the Excel bridge is alive.",
                 Props(), NoRequired());
             Add(list, "undo",
-                "Undo the last action in the workbook. Only the user's own edits are undoable — programmatic changes clear Excel's undo stack.",
+                "Undo Excel's last user-interface action. This does not undo edits made by DnA Office; recover those from a saved recovery copy or version.",
                 Props(), NoRequired());
             Add(list, "evaluate",
                 "Evaluate any Excel expression with the full desktop engine and return its value.",
@@ -808,6 +1543,14 @@ namespace AgentOffice.Agent.Tools
             });
         }
 
+        private static Dictionary<string, object> PArray(string key, string type, string description)
+        {
+            var property = P(key, "array", description);
+            ((Dictionary<string, object>)property[key])["items"] =
+                new Dictionary<string, object> { ["type"] = type };
+            return property;
+        }
+
         private static Dictionary<string, object> Props(
             params Dictionary<string, object>[] props)
         {
@@ -868,14 +1611,14 @@ namespace AgentOffice.Agent.Tools
         }
 
 /// <summary>A 2D array property: rows of cell values (text, number or boolean).</summary>
-        private static Dictionary<string, object> PRows(string name, string description)
+        private static Dictionary<string, object> PRows(string name, string description, bool allowNull = false)
         {
             return PArray(name, description, new Dictionary<string, object>
             {
                 ["type"] = "array",
                 ["items"] = new Dictionary<string, object>
                 {
-                    ["anyOf"] = AnyOf("string", "number", "boolean"),
+                    ["anyOf"] = allowNull ? AnyOf("string", "number", "boolean", "null") : AnyOf("string", "number", "boolean"),
                 },
             });
         }

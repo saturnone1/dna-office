@@ -9,7 +9,7 @@ using Interop = Microsoft.Office.Interop.PowerPoint;
 namespace AgentOffice.Bridge.PowerPoint
 {
 /// <summary>PowerPoint tool handlers — the Fase 10 toolset.</summary>
-    internal static class PowerPointActions
+    internal static partial class PowerPointActions
     {
         private const int MaxSnapshotSlides = 100;
         private const int MaxShapeTextChars = 200;
@@ -66,12 +66,16 @@ namespace AgentOffice.Bridge.PowerPoint
             foreach (Interop.Shape shape in slide.Shapes)
             {
                 sb.Append("  [").Append(shape.Name).Append("] (").Append(shape.Type).Append(")");
+                sb.Append(" #").Append(shape.Id)
+                  .Append(" (left=").Append(shape.Left).Append(", top=").Append(shape.Top)
+                  .Append(", width=").Append(shape.Width).Append(", height=").Append(shape.Height).Append(")");
                 var text = ShapeText(shape);
                 if (text != null)
                     sb.Append(" \"").Append(Truncate(text.Replace("\r", " / "), MaxShapeTextChars)).Append("\"");
                 if (shape.HasTable == Office.MsoTriState.msoTrue)
                     sb.Append(" TABLE ").Append(shape.Table.Rows.Count).Append("x").Append(shape.Table.Columns.Count);
                 sb.AppendLine();
+                DescribeGroupChildren(shape, sb, 1);
             }
 
             var notes = NotesText(slide);
@@ -82,10 +86,151 @@ namespace AgentOffice.Bridge.PowerPoint
                 new Dictionary<string, object> { ["text"] = sb.ToString() });
         }
 
-        // ------------------------------------------------------------------
-        // add_slide / duplicate_slide / delete_slide
-        // ------------------------------------------------------------------
+        internal static Dictionary<string, object> CaptureSlide(
+            Interop.Application app, BridgeRequest req)
+        {
+            Interop.Slide slide;
+            Dictionary<string, object> error;
+            if (!TryResolveSlide(app, req, out slide, out error)) return error;
 
+            var presentation = app.ActivePresentation;
+            if (presentation.Permission.Enabled)
+                return Protocol.Fail(req.Id, "Office rights management is enabled for this presentation.", "RESTRICTED");
+            var setup = presentation.PageSetup;
+            var scale = 1280.0 / Math.Max(setup.SlideWidth, setup.SlideHeight);
+            var width = Math.Max(1, (int)Math.Round(setup.SlideWidth * scale));
+            var height = Math.Max(1, (int)Math.Round(setup.SlideHeight * scale));
+            var path = Path.Combine(Path.GetTempPath(), "DnAOffice-" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                slide.Export(path, "PNG", width, height);
+                var image = "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(path));
+                return Protocol.Ok(req.Id, "Captured slide " + slide.SlideIndex,
+                    new Dictionary<string, object> { ["image"] = image });
+            }
+            finally
+            {
+                try { File.Delete(path); }
+                catch (IOException ex) { Log.Error("Slide capture cleanup failed", ex); }
+                catch (UnauthorizedAccessException ex) { Log.Error("Slide capture cleanup failed", ex); }
+            }
+        }
+
+        internal static Dictionary<string, object> SetSlideBackground(
+            Interop.Application app, BridgeRequest req)
+        {
+            var color = Protocol.GetColor(req.Params, "color");
+            if (!color.HasValue)
+                return Protocol.Fail(req.Id, "Missing color.", "INVALID_PARAMS");
+
+            Interop.Slide slide;
+            Dictionary<string, object> error;
+            if (!TryResolveSlide(app, req, out slide, out error)) return error;
+
+            slide.FollowMasterBackground = Office.MsoTriState.msoFalse;
+            SetSolidFill(slide.Background.Fill, color.Value);
+            return Protocol.Ok(req.Id, "Changed the background of slide " + slide.SlideIndex);
+        }
+
+        internal static Dictionary<string, object> EditShape(
+            Interop.Application app, BridgeRequest req)
+        {
+            Interop.Slide slide;
+            Dictionary<string, object> error;
+            if (!TryResolveSlide(app, req, out slide, out error)) return error;
+
+            var id = Protocol.Index(req, "shapeId");
+            var shape = FindShapeInGroups(slide.Shapes, id);
+            if (shape == null)
+                return Protocol.Fail(req.Id, "Use a shape ID returned by read_slide.", "INVALID_PARAMS");
+
+            if (Protocol.GetBool(req.Params, "delete"))
+            {
+                if (req.Params.Count > (req.Params.ContainsKey("slide") ? 3 : 2))
+                    return Protocol.Fail(req.Id, "Delete cannot be combined with other edits.", "INVALID_PARAMS");
+                shape.Delete();
+                return Protocol.Ok(req.Id, "Deleted shape " + id + " on slide " + slide.SlideIndex);
+            }
+
+            var fill = Protocol.GetColor(req.Params, "fill");
+            var line = Protocol.GetColor(req.Params, "lineColor");
+            var fontColor = Protocol.GetColor(req.Params, "fontColor");
+            var text = Protocol.GetString(req.Params, "text");
+            var fontSize = GetShapeNumber(req, "fontSize", true);
+            var left = GetShapeNumber(req, "left", false);
+            var top = GetShapeNumber(req, "top", false);
+            var width = GetShapeNumber(req, "width", true);
+            var height = GetShapeNumber(req, "height", true);
+            var row = Protocol.GetDouble(req.Params, "row");
+            var column = Protocol.GetDouble(req.Params, "column");
+            if (row.HasValue || column.HasValue)
+            {
+                if (shape.HasTable != Office.MsoTriState.msoTrue || !row.HasValue || !column.HasValue ||
+                    row.Value != Math.Truncate(row.Value) || column.Value != Math.Truncate(column.Value) ||
+                    row.Value < 1 || row.Value > shape.Table.Rows.Count ||
+                    column.Value < 1 || column.Value > shape.Table.Columns.Count)
+                    return Protocol.Fail(req.Id, "Provide a valid 1-based table row and column.", "INVALID_PARAMS");
+                if (line.HasValue || left.HasValue || top.HasValue || width.HasValue || height.HasValue)
+                    return Protocol.Fail(req.Id, "Table cells support text, font and fill changes.", "INVALID_PARAMS");
+                shape = shape.Table.Cell((int)row.Value, (int)column.Value).Shape;
+            }
+            if ((text != null || fontColor.HasValue || fontSize.HasValue) &&
+                shape.HasTextFrame != Office.MsoTriState.msoTrue)
+                return Protocol.Fail(req.Id, "The target has no text frame.", "INVALID_PARAMS");
+
+            if (text == null && !fontColor.HasValue && !fontSize.HasValue && !fill.HasValue &&
+                !line.HasValue && !left.HasValue && !top.HasValue && !width.HasValue && !height.HasValue)
+                return Protocol.Fail(req.Id, "Provide at least one shape property to change.", "INVALID_PARAMS");
+
+            if (text != null) shape.TextFrame.TextRange.Text = text;
+            if (fontColor.HasValue) shape.TextFrame.TextRange.Font.Color.RGB = fontColor.Value;
+            if (fontSize.HasValue) shape.TextFrame.TextRange.Font.Size = fontSize.Value;
+            if (fill.HasValue) SetSolidFill(shape.Fill, fill.Value);
+            if (line.HasValue)
+            {
+                shape.Line.Visible = Office.MsoTriState.msoTrue;
+                shape.Line.ForeColor.RGB = line.Value;
+            }
+            if (left.HasValue) shape.Left = left.Value;
+            if (top.HasValue) shape.Top = top.Value;
+            if (width.HasValue) shape.Width = width.Value;
+            if (height.HasValue) shape.Height = height.Value;
+            return Protocol.Ok(req.Id, "Updated shape " + id + " on slide " + slide.SlideIndex);
+        }
+
+        private static float? GetShapeNumber(BridgeRequest req, string key, bool positive)
+        {
+            if (!req.Params.ContainsKey(key)) return null;
+            var value = Protocol.GetDouble(req.Params, key);
+            if (!value.HasValue || double.IsNaN(value.Value) || Math.Abs(value.Value) > float.MaxValue ||
+                (positive && value.Value <= 0))
+                throw new BridgeException("INVALID_PARAMS", "Invalid value for '" + key + "'.");
+            return (float)value.Value;
+        }
+
+        private static void SetSolidFill(Interop.FillFormat fill, int color)
+        {
+            fill.Solid();
+            fill.Visible = Office.MsoTriState.msoTrue;
+            fill.Transparency = 0;
+            fill.ForeColor.RGB = color;
+        }
+
+        internal static Dictionary<string, object> MoveSlide(
+            Interop.Application app, BridgeRequest req)
+        {
+            Interop.Slide slide;
+            Dictionary<string, object> error;
+            if (!TryResolveSlide(app, req, out slide, out error)) return error;
+            var position = Protocol.GetDouble(req.Params, "position");
+            if (!position.HasValue || position.Value != Math.Truncate(position.Value) ||
+                position.Value < 1 || position.Value > app.ActivePresentation.Slides.Count)
+                return Protocol.Fail(req.Id, "Provide a valid destination slide number.", "INVALID_PARAMS");
+            slide.MoveTo((int)position.Value);
+            return Protocol.Ok(req.Id, "Moved slide to position " + position.Value);
+        }
+
+        // add_slide / duplicate_slide / delete_slide
         internal static Dictionary<string, object> AddSlide(
             Interop.Application app, BridgeRequest req)
         {
@@ -357,29 +502,12 @@ namespace AgentOffice.Bridge.PowerPoint
             Dictionary<string, object> error;
             if (!TryResolveSlide(app, req, out slide, out error)) return error;
 
-            // imageData arrives host-injected from the session's generated
-            // buffer (see BridgeToolset.InjectGeneratedImage); "path" is an
-            // explicit file the model/user named.
-            var imageData = Protocol.GetString(req.Params, "imageData");
-            var path = Protocol.GetString(req.Params, "path");
-            string tempFile = null;
+            return PictureSource.Use(req, path => InsertPictureAt(app, req, slide, path));
+        }
 
-            if (!string.IsNullOrEmpty(imageData))
-            {
-                if (!TrySaveDataUrl(imageData, out tempFile, out error))
-                {
-                    error["id"] = req.Id;
-                    return error;
-                }
-                path = tempFile;
-            }
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                return Protocol.Fail(req.Id,
-                    "No image source: pass 'source' (generated image) or a file 'path'.",
-                    "INVALID_PARAMS");
-            }
-
+        private static Dictionary<string, object> InsertPictureAt(
+            Interop.Application app, BridgeRequest req, Interop.Slide slide, string path)
+        {
             if (Protocol.GetBool(req.Params, "asBackground"))
             {
                 // Slide-local background (not the master): picture fill.
@@ -511,37 +639,6 @@ namespace AgentOffice.Bridge.PowerPoint
         // ------------------------------------------------------------------
 
 /// <summary>Decode a data URL into a temp file the COM APIs can eat.</summary>
-        private static bool TrySaveDataUrl(
-            string dataUrl, out string tempFile, out Dictionary<string, object> error)
-        {
-            tempFile = null;
-            error = null;
-            try
-            {
-                // "data:image/png;base64,...."
-                var comma = dataUrl.IndexOf(',');
-                if (comma < 0) throw new FormatException("not a data URL");
-                var header = dataUrl.Substring(0, comma);
-                var ext = header.IndexOf("png", StringComparison.OrdinalIgnoreCase) >= 0 ? ".png"
-                    : header.IndexOf("jpeg", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                      header.IndexOf("jpg", StringComparison.OrdinalIgnoreCase) >= 0 ? ".jpg"
-                    : ".png";
-                var bytes = Convert.FromBase64String(dataUrl.Substring(comma + 1));
-
-                var dir = Path.Combine(Path.GetTempPath(), "AgentOffice");
-                Directory.CreateDirectory(dir);
-                tempFile = Path.Combine(dir, "img_" + Guid.NewGuid().ToString("N") + ext);
-                File.WriteAllBytes(tempFile, bytes);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = Protocol.Fail("", "Could not decode the generated image: " + ex.Message,
-                    "INVALID_PARAMS");
-                return false;
-            }
-        }
-
 /// <summary>Fit the picture inside maxW x maxH keeping its aspect ratio.</summary>
         private static void GetPictureSize(
             string path, float maxW, float maxH, out float width, out float height)
@@ -579,7 +676,7 @@ namespace AgentOffice.Bridge.PowerPoint
                 System.IO.Path.GetFileNameWithoutExtension(pres.Name),
                 ".pdf");
 
-            pres.ExportAsFixedFormat(path, Interop.PpFixedFormatType.ppFixedFormatTypePDF);
+            ExportPath.WriteNew(path, temporary => pres.ExportAsFixedFormat(temporary, Interop.PpFixedFormatType.ppFixedFormatTypePDF));
             return Protocol.Ok(req.Id, "Exported PDF to " + path,
                 new Dictionary<string, object> { ["path"] = path });
         }
@@ -611,6 +708,13 @@ namespace AgentOffice.Bridge.PowerPoint
             return true;
         }
 
+        internal static int ActiveSlideId(Interop.Application app)
+        {
+            var slides = app.ActivePresentation.Slides;
+            var index = CurrentSlideIndex(app);
+            return index >= 1 && index <= slides.Count ? slides[index].SlideID : -1;
+        }
+
         private static int CurrentSlideIndex(Interop.Application app)
         {
             try
@@ -622,6 +726,11 @@ namespace AgentOffice.Bridge.PowerPoint
             {
                 // No window/selection (e.g. slideshow) — fall back to slide 1.
             }
+            try
+            {
+                if (app.ActiveWindow.View.Slide is Interop.Slide visible) return visible.SlideIndex;
+            }
+            catch (System.Runtime.InteropServices.COMException) { }
             return 1;
         }
 

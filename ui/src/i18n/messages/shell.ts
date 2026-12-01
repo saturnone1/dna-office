@@ -16,6 +16,7 @@ export const shell = defineMessages({
 
     // Input
     "shell.attachments": "Attachments",
+    "shell.attachmentFileTooLarge": "{name} exceeds the 15 MiB file limit.",
     "shell.removeAttachment": "Remove {name}",
     "shell.inputPlaceholder": "Message DnA Office…",
     "shell.inputPlaceholderBusy": "DnA Office is responding — type your next message…",
@@ -64,6 +65,8 @@ export const shell = defineMessages({
     "shell.close": "Close",
     "shell.conversationHistory": "Conversation history",
     "shell.noConversations": "No conversations yet",
+    "shell.conversationsLoadError": "Could not load conversations.",
+    "shell.retryConversations": "Retry",
 
     // Chat section
     "shell.jumpToLatest": "Jump to latest messages",
@@ -84,6 +87,7 @@ export const shell = defineMessages({
 
     // Input
     "shell.attachments": "Adjuntos",
+    "shell.attachmentFileTooLarge": "{name} supera el límite de 15 MiB por archivo.",
     "shell.removeAttachment": "Quitar {name}",
     "shell.inputPlaceholder": "Escribe a DnA Office…",
     "shell.inputPlaceholderBusy": "DnA Office está respondiendo — escribe tu siguiente mensaje…",
@@ -132,6 +136,8 @@ export const shell = defineMessages({
     "shell.close": "Cerrar",
     "shell.conversationHistory": "Historial de conversaciones",
     "shell.noConversations": "Aún no hay conversaciones",
+    "shell.conversationsLoadError": "No se pudieron cargar las conversaciones.",
+    "shell.retryConversations": "Reintentar",
 
     // Chat section
     "shell.jumpToLatest": "Ir a los mensajes más recientes",

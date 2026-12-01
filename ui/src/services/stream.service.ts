@@ -58,9 +58,7 @@ function dispatchSseEvent(
     logger.warn("SSE: event payload failed validation, using raw payload", {
       eventName,
       issues: result.error.issues,
-      rawPayload,
     })
-    console.warn("[EXCEL-AGENT SSE VALIDATION WARN]", eventName, result.error.issues, rawPayload)
   }
 
   switch (name) {
@@ -153,20 +151,15 @@ async function processStream(
           } catch {
             logger.warn("SSE: failed to parse data line", {
               event: currentEvent,
-              preview: line.slice(0, 80),
             })
             currentEvent = ""
             continue
           }
 
           if (currentEvent === "done") {
-            console.log("[EXCEL-AGENT SSE RAW EVENT] done")
-            callbacks.onDone?.()
             return // Clean stream end
           }
 
-          console.log(`[EXCEL-AGENT SSE RAW EVENT] ${currentEvent}`, payload)
-          logger.info(`[EXCEL-AGENT SSE RAW EVENT] ${currentEvent}`, { payload })
           dispatchSseEvent(currentEvent, payload, callbacks)
           currentEvent = ""
         } else if (line.startsWith(": ")) {
@@ -234,14 +227,13 @@ async function _runStream(
     })
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => "Unknown error")
+      const detail = await Promise.resolve().then(() => response.json()).catch(() => null) as { message?: string } | null
       logger.error("SSE: stream request failed", {
         status: response.status,
         statusText: response.statusText,
-        body: errorText.slice(0, 200),
       })
       callbacks.onError?.({
-        message: translate("system.gatewayError", {
+        message: detail?.message || translate("system.gatewayError", {
           status: response.status,
           statusText: response.statusText,
         }),
@@ -250,7 +242,6 @@ async function _runStream(
         seq: 0,
         ts: Date.now() / 1000,
       } as SseError)
-      callbacks.onDone?.()
       return
     }
 
@@ -258,15 +249,18 @@ async function _runStream(
   } catch (error) {
     if (signal.aborted) {
       logger.debug("SSE: fetch aborted, stream stopped cleanly")
-      callbacks.onDone?.()
       return
     }
     logger.error("SSE: failed to connect", { error })
     callbacks.onError?.({
       message:
-        error instanceof Error
-          ? error.message
-          : translate("system.backendConnectFailed"),
+        error instanceof Error && error.name === "QuotaExceededError"
+          ? translate("system.streamAttachmentLimit")
+          : error instanceof Error && error.name === "TimeoutError"
+            ? translate("system.streamHandshakeTimeout")
+            : error instanceof Error
+              ? error.message
+              : translate("system.backendConnectFailed"),
       session_id: sessionId,
       run_id: "",
       seq: 0,

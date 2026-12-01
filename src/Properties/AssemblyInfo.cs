@@ -11,8 +11,9 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCulture("")]
 
 [assembly: ComVisible(false)]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("DnAOffice.Settings")]
 [assembly: Guid("52C4A162-0571-4A84-A70F-C2C894014E50")]
 
-[assembly: AssemblyVersion("1.1.10.0")]
-[assembly: AssemblyFileVersion("1.1.10.0")]
-[assembly: AssemblyInformationalVersion("1.1.10-local")]
+[assembly: AssemblyVersion("1.1.20.0")]
+[assembly: AssemblyFileVersion("1.1.20.0")]
+[assembly: AssemblyInformationalVersion("1.1.20-local")]

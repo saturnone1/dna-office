@@ -98,7 +98,11 @@ namespace AgentOffice.Taskpane
                     Uri destination;
                     if (Uri.TryCreate(ev.Uri, UriKind.Absolute, out destination) &&
                         destination.Scheme == "https" && destination.Host == VirtualHost &&
-                        destination.IsDefaultPort) return;
+                        destination.IsDefaultPort)
+                    {
+                        _streamBridge?.CancelAll();
+                        return;
+                    }
                     ev.Cancel = true;
                     OpenExternalLink(ev.Uri);
                 };
@@ -107,7 +111,14 @@ namespace AgentOffice.Taskpane
                     ev.Handled = true;
                     OpenExternalLink(ev.Uri);
                 };
-                _webView.CoreWebView2.Navigate("https://" + VirtualHost + "/index.html");
+                _webView.CoreWebView2.ProcessFailed += (s, ev) =>
+                {
+                    if (ev.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
+                        ev.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                        _streamBridge?.CancelAll();
+                };
+                _webView.CoreWebView2.Navigate("https://" + VirtualHost + "/index.html?v=" +
+                    Assembly.GetExecutingAssembly().GetName().Version);
                 _webView.CoreWebView2.DocumentTitleChanged += (s, ev) =>
                 {
                     if (_webView.CoreWebView2.DocumentTitle.Length > 0)

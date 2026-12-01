@@ -314,8 +314,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
       let lastSeenToolName = "tool"
       const toolIdxMap = new Map<string, number[]>()
 
-      // First pass: index existing ToolMessages from oldest -> newest
-      for (let i = 0; i < messages.length; i++) {
+      // Only reconcile tool cards created by this turn.
+      let firstTool = messages.length
+      while (firstTool > 0 && messages[firstTool - 1].role !== "user") firstTool--
+      for (let i = firstTool; i < messages.length; i++) {
         if (messages[i].role === "tool") {
           const tName = (messages[i] as ToolMessage).toolName
           const list = toolIdxMap.get(tName) || []

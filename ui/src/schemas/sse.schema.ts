@@ -46,6 +46,7 @@ export const sseToolProgressSchema = baseSsePayload.extend({
 })
 
 export const sseToolCompletedSchema = baseSsePayload.extend({
+  call_id: z.string().nullish(),
   message_id: z.string(),
   tool_name: z.string(),
   preview: z.string().optional(),

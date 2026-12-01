@@ -53,16 +53,12 @@ namespace AgentOffice.Bridge
             var alerts = app.DisplayAlerts;
             try
             {
-                // Silent overwrite — a modal "replace file?" prompt would hang the UI thread.
                 app.DisplayAlerts = false;
-                if (sheet != null)
+                ExportPath.WriteNew(path, temporary =>
                 {
-                    sheet.ExportAsFixedFormat(Excel.XlFixedFormatType.xlTypePDF, path);
-                }
-                else
-                {
-                    wb.ExportAsFixedFormat(Excel.XlFixedFormatType.xlTypePDF, path);
-                }
+                    if (sheet != null) sheet.ExportAsFixedFormat(Excel.XlFixedFormatType.xlTypePDF, temporary);
+                    else wb.ExportAsFixedFormat(Excel.XlFixedFormatType.xlTypePDF, temporary);
+                });
             }
             catch (COMException com)
             {

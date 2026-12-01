@@ -8,7 +8,7 @@ using Interop = Microsoft.Office.Interop.Word;
 namespace AgentOffice.Bridge.Word
 {
 /// <summary>Word tool handlers — the Fase 9 toolset.</summary>
-    internal static class WordActions
+    internal static partial class WordActions
     {
 /// <summary>Caps for snapshot/read output — COM paragraph walks are chatty.</summary>
         private const int MaxOutlineEntries = 50;
@@ -30,7 +30,9 @@ namespace AgentOffice.Bridge.Word
             var paragraphs = doc.Paragraphs.Count;
             sb.Append("Document: ").Append(doc.Name)
               .Append(" | ").Append(words).Append(" words")
-              .Append(" | ").Append(paragraphs).Append(" paragraphs");
+              .Append(" | ").Append(paragraphs).Append(" paragraphs")
+              .Append(" | ").Append(doc.Tables.Count).Append(" tables")
+              .Append(" | ").Append(doc.Sections.Count).Append(" sections");
 
             var selection = app.Selection;
             var selText = selection != null ? (selection.Text ?? string.Empty).Trim() : string.Empty;
@@ -123,6 +125,19 @@ namespace AgentOffice.Bridge.Word
             var style = Protocol.GetString(req.Params, "style");
 
             var doc = app.ActiveDocument;
+            object resolvedStyle = null;
+            if (!string.IsNullOrWhiteSpace(style))
+            {
+                try
+                {
+                    object key = BuiltinStyles.TryGetValue(NormalizeStyleName(style), out var builtin) ? builtin : style;
+                    resolvedStyle = doc.Styles[key];
+                }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    return Protocol.Fail(req.Id, "Unknown style: " + style, "INVALID_PARAMS");
+                }
+            }
             Interop.Range range;
             if (position == "selection")
             {
@@ -138,10 +153,14 @@ namespace AgentOffice.Bridge.Word
                 range.InsertAfter(text);
             }
 
-            if (!string.IsNullOrWhiteSpace(style))
+            if (resolvedStyle != null)
             {
-                var fail = TryApplyStyle(doc, range, style, req.Id);
-                if (fail != null) return fail;
+                try { range.set_Style(resolvedStyle); }
+                catch (System.Runtime.InteropServices.COMException ex)
+                {
+                    return Protocol.Ok(req.Id, "Text was inserted; Word could not apply the requested style.",
+                        new Dictionary<string, object> { ["warning"] = ex.Message });
+                }
             }
 
             return Protocol.Ok(req.Id,
@@ -191,6 +210,66 @@ namespace AgentOffice.Bridge.Word
         // apply_style — to a paragraph window or the selection
         // ------------------------------------------------------------------
 
+        internal static Dictionary<string, object> FormatText(
+            Interop.Application app, BridgeRequest req)
+        {
+            var color = Protocol.GetColor(req.Params, "fontColor");
+            var shading = Protocol.GetColor(req.Params, "shading");
+            var fontName = req.Params.ContainsKey("fontName") ? Protocol.Text(req, "fontName") : null;
+            var size = Protocol.GetDouble(req.Params, "fontSize");
+            var spacing = Protocol.GetDouble(req.Params, "lineSpacing");
+            Interop.WdParagraphAlignment? alignment = req.Params.ContainsKey("alignment")
+                ? Protocol.OfficeEnum<Interop.WdParagraphAlignment>(req, "alignment", "wdAlignParagraph")
+                : (Interop.WdParagraphAlignment?)null;
+            if (req.Params.ContainsKey("fontSize") && (!size.HasValue || double.IsNaN(size.Value) || size < 1 || size > 1638) ||
+                req.Params.ContainsKey("lineSpacing") && (!spacing.HasValue || double.IsNaN(spacing.Value) || spacing < 1 || spacing > 1584))
+                return Protocol.Fail(req.Id, "Invalid font size or exact line spacing in points.", "INVALID_PARAMS");
+            if (!color.HasValue && !shading.HasValue && fontName == null && !size.HasValue &&
+                !spacing.HasValue && !alignment.HasValue && !req.Params.ContainsKey("bold"))
+                return Protocol.Fail(req.Id, "Provide at least one text format property.", "INVALID_PARAMS");
+
+            var range = ResolveFormattingRange(app, req, out var target);
+            if (fontName != null) { range.Font.Name = fontName; range.Font.NameFarEast = fontName; }
+            if (size.HasValue) range.Font.Size = (float)size.Value;
+            if (req.Params.ContainsKey("bold")) range.Font.Bold = Protocol.GetBool(req.Params, "bold") ? -1 : 0;
+            if (alignment.HasValue) range.ParagraphFormat.Alignment = alignment.Value;
+            if (spacing.HasValue)
+            {
+                range.ParagraphFormat.LineSpacingRule = Interop.WdLineSpacing.wdLineSpaceExactly;
+                range.ParagraphFormat.LineSpacing = (float)spacing.Value;
+            }
+            if (color.HasValue) range.Font.Color = (Interop.WdColor)color.Value;
+            if (shading.HasValue)
+            {
+                range.Shading.Texture = Interop.WdTextureIndex.wdTextureNone;
+                range.Shading.BackgroundPatternColor = (Interop.WdColor)shading.Value;
+            }
+            return Protocol.Ok(req.Id, "Formatted " + target);
+        }
+
+        private static Interop.Range ResolveFormattingRange(
+            Interop.Application app, BridgeRequest req, out string target)
+        {
+            if (!req.Params.ContainsKey("startParagraph") && !req.Params.ContainsKey("endParagraph"))
+            {
+                target = "the selection";
+                return app.Selection.Range;
+            }
+
+            var doc = app.ActiveDocument;
+            var start = Protocol.GetDouble(req.Params, "startParagraph");
+            var end = req.Params.ContainsKey("endParagraph")
+                ? Protocol.GetDouble(req.Params, "endParagraph") : start;
+            if (!start.HasValue || !end.HasValue || start.Value != Math.Truncate(start.Value) ||
+                end.Value != Math.Truncate(end.Value) || start.Value < 1 ||
+                end.Value < start.Value || end.Value > doc.Paragraphs.Count)
+                throw new BridgeException("INVALID_PARAMS", "Provide a valid 1-based paragraph range.");
+
+            target = "paragraphs " + start + "-" + end;
+            return doc.Range(doc.Paragraphs[(int)start.Value].Range.Start,
+                doc.Paragraphs[(int)end.Value].Range.End);
+        }
+
         internal static Dictionary<string, object> ApplyStyle(
             Interop.Application app, BridgeRequest req)
         {
@@ -199,26 +278,7 @@ namespace AgentOffice.Bridge.Word
                 return Protocol.Fail(req.Id, "Missing required param 'style'", "INVALID_PARAMS");
 
             var doc = app.ActiveDocument;
-            var start = (int?)Protocol.GetDouble(req.Params, "startParagraph");
-            var end = (int?)Protocol.GetDouble(req.Params, "endParagraph");
-
-            Interop.Range range;
-            string target;
-            if (start.HasValue)
-            {
-                var total = doc.Paragraphs.Count;
-                var s = Math.Max(1, start.Value);
-                var e = Math.Min(total, Math.Max(s, end ?? start.Value));
-                range = doc.Range(
-                    doc.Paragraphs[s].Range.Start,
-                    doc.Paragraphs[e].Range.End);
-                target = "paragraphs " + s + "-" + e;
-            }
-            else
-            {
-                range = app.Selection.Range;
-                target = "the selection";
-            }
+            var range = ResolveFormattingRange(app, req, out var target);
 
             var fail = TryApplyStyle(doc, range, style, req.Id);
             if (fail != null) return fail;
@@ -289,6 +349,63 @@ namespace AgentOffice.Bridge.Word
         // export_pdf — beside the document (or temp dir when unsaved)
         // ------------------------------------------------------------------
 
+        internal static Dictionary<string, object> InsertPicture(
+            Interop.Application app, BridgeRequest req)
+        {
+            var position = Protocol.GetString(req.Params, "position") ?? "end";
+            if (position != "end" && position != "selection")
+                return Protocol.Fail(req.Id, "Position must be 'end' or 'selection'.", "INVALID_PARAMS");
+
+            return PictureSource.Use(req, path =>
+            {
+                var range = position == "selection" ? app.Selection.Range : app.ActiveDocument.Content;
+                // Collapse so an existing selection is preserved.
+                range.Collapse(position == "selection"
+                    ? Interop.WdCollapseDirection.wdCollapseStart : Interop.WdCollapseDirection.wdCollapseEnd);
+                range.InlineShapes.AddPicture(path, false, true, range);
+                return Protocol.Ok(req.Id, "Inserted an inline picture.");
+            });
+        }
+
+        internal static Dictionary<string, object> EditTableCell(
+            Interop.Application app, BridgeRequest req)
+        {
+            var doc = app.ActiveDocument;
+            var table = Protocol.GetDouble(req.Params, "table");
+            var row = Protocol.GetDouble(req.Params, "row");
+            var column = Protocol.GetDouble(req.Params, "column");
+            if (!IsIndex(table) || table.Value > doc.Tables.Count || !IsIndex(row) || !IsIndex(column))
+                return Protocol.Fail(req.Id, "Provide an existing table and 1-based cell coordinates.", "INVALID_PARAMS");
+
+            var target = doc.Tables[(int)table.Value];
+            var cell = target.Cell((int)row.Value, (int)column.Value);
+
+            var text = Protocol.GetString(req.Params, "text");
+            var fill = Protocol.GetColor(req.Params, "fill");
+            var font = Protocol.GetColor(req.Params, "fontColor");
+            var range = cell.Range;
+            if (text != null)
+            {
+                range.End--;
+                range.Text = NormalizeNewlines(text);
+            }
+            if (fill.HasValue)
+            {
+                cell.Shading.Texture = Interop.WdTextureIndex.wdTextureNone;
+                cell.Shading.BackgroundPatternColor = (Interop.WdColor)fill.Value;
+            }
+            if (font.HasValue) cell.Range.Font.Color = (Interop.WdColor)font.Value;
+            var operation = text != null || fill.HasValue || font.HasValue ? "Updated table " : "Read table ";
+            return Protocol.Ok(req.Id, operation + table + ", cell " + row + "," + column,
+                new Dictionary<string, object> { ["text"] = cell.Range.Text.TrimEnd('\r', '\a') });
+        }
+
+        private static bool IsIndex(double? value)
+        {
+            return value.HasValue && value.Value >= 1 && value.Value <= int.MaxValue &&
+                value.Value == Math.Truncate(value.Value);
+        }
+
         internal static Dictionary<string, object> ExportPdf(
             Interop.Application app, BridgeRequest req)
         {
@@ -299,7 +416,7 @@ namespace AgentOffice.Bridge.Word
                 Path.GetFileNameWithoutExtension(doc.Name),
                 ".pdf");
 
-            doc.ExportAsFixedFormat(path, Interop.WdExportFormat.wdExportFormatPDF);
+            ExportPath.WriteNew(path, temporary => doc.ExportAsFixedFormat(temporary, Interop.WdExportFormat.wdExportFormatPDF));
             return Protocol.Ok(req.Id, "Exported PDF to " + path,
                 new Dictionary<string, object> { ["path"] = path });
         }

@@ -165,50 +165,54 @@ namespace AgentOffice.Agent
             if (requestImageOutput)
                 requestBody["modalities"] = new ArrayList { "image", "text" };
 
-            var url = ProviderSettings.BaseUrl + "/chat/completions";
-            using (var request = new HttpRequestMessage(HttpMethod.Post, url))
+            using (ProviderSettings.BeginRequest())
             {
-                var apiKey = ProviderSettings.ApiKey;
-                if (!string.IsNullOrEmpty(apiKey))
-                    request.Headers.Authorization =
-                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
-
-                request.Headers.TryAddWithoutValidation("User-Agent", "AgentOffice/" + Bridge.Protocol.BridgeVersion);
-                request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blazzbyte/agent-office");
-                request.Headers.TryAddWithoutValidation("X-Title", "DnA Office");
-
-                request.Content = new StringContent(
-                    Json.Serialize(requestBody), Encoding.UTF8, "application/json");
-
-                HttpResponseMessage response;
-                try
+                var baseUrl = ProviderSettings.BaseUrl;
+                var url = baseUrl + "/chat/completions";
+                using (var request = new HttpRequestMessage(HttpMethod.Post, url))
                 {
-                    response = await Client.SendAsync(
-                        request, HttpCompletionOption.ResponseHeadersRead, ct)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    throw new LlmException(0,
-                        "Cannot reach the LLM provider at " + ProviderSettings.BaseUrl +
-                        " — " + ex.Message);
-                }
+                    var apiKey = ProviderSettings.ApiKey;
+                    if (!string.IsNullOrEmpty(apiKey))
+                        request.Headers.Authorization =
+                            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
 
-                using (response)
-                {
-                    if (!response.IsSuccessStatusCode)
+                    request.Headers.TryAddWithoutValidation("User-Agent", "AgentOffice/" + Bridge.Protocol.BridgeVersion);
+                    request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blazzbyte/agent-office");
+                    request.Headers.TryAddWithoutValidation("X-Title", "DnA Office");
+
+                    request.Content = new StringContent(
+                        Json.Serialize(requestBody), Encoding.UTF8, "application/json");
+
+                    HttpResponseMessage response;
+                    try
                     {
-                        var errorBody = await ReadBodyAsync(response, ct).ConfigureAwait(false);
-                        throw new LlmException(
-                            (int)response.StatusCode, ExtractErrorMessage(errorBody));
+                        response = await Client.SendAsync(
+                            request, HttpCompletionOption.ResponseHeadersRead, ct)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        throw new LlmException(0,
+                            "Cannot reach the LLM provider at " + baseUrl +
+                            " — " + ex.Message);
                     }
 
-                    var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-                    using (stream)
-                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    using (response)
                     {
-                        return await ParseSseAsync(reader, sink, ct).ConfigureAwait(false);
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            var errorBody = await ReadBodyAsync(response, ct).ConfigureAwait(false);
+                            throw new LlmException(
+                                (int)response.StatusCode, ExtractErrorMessage(errorBody));
+                        }
+
+                        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                        using (stream)
+                        using (var reader = new StreamReader(stream, Encoding.UTF8))
+                        {
+                            return await ParseSseAsync(reader, sink, ct).ConfigureAwait(false);
+                        }
                     }
                 }
             }

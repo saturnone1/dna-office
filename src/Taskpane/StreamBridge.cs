@@ -31,6 +31,7 @@ namespace AgentOffice.Taskpane
     if (m.type === 'agentoffice.stream.head') {
       var h = new Headers();
       h.set('Content-Type', m.contentType || 'text/event-stream');
+      p.ready();
       p.resolved = true;
       p.resolve(new Response(p.stream, {
         status: m.status,
@@ -44,10 +45,10 @@ namespace AgentOffice.Taskpane
       try { p.controller.enqueue(bytes); } catch (e) {}
     } else if (m.type === 'agentoffice.stream.end') {
       try { p.controller.close(); } catch (e) {}
-      pending.delete(m.id);
+      p.forget();
     } else if (m.type === 'agentoffice.stream.error') {
       try { p.controller.error(new Error(m.message || 'stream failed')); } catch (e) {}
-      pending.delete(m.id);
+      p.forget();
     }
   });
 
@@ -60,11 +61,18 @@ namespace AgentOffice.Taskpane
 
     return new Promise(function (resolve, reject) {
       var id = 'hs' + Date.now().toString(36) + Math.random().toString(36).slice(2);
-      var entry = { resolve: resolve, reject: reject, controller: null, stream: null, resolved: false };
+      var timer;
+      function forget() {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (init && init.signal) init.signal.removeEventListener('abort', onAbort);
+      }
+      var entry = { resolve: resolve, reject: reject, controller: null, stream: null, resolved: false,
+        forget: forget, ready: function () { clearTimeout(timer); } };
       entry.stream = new ReadableStream({
         start: function (c) { entry.controller = c; },
         cancel: function () {
-          pending.delete(id);
+          forget();
           try { window.chrome.webview.postMessage({ type: 'agentoffice.stream.cancel', id: id }); } catch (e) {}
         }
       });
@@ -72,7 +80,7 @@ namespace AgentOffice.Taskpane
 
       function onAbort() {
         if (!pending.has(id)) return;
-        pending.delete(id);
+        forget();
         try { window.chrome.webview.postMessage({ type: 'agentoffice.stream.cancel', id: id }); } catch (e) {}
         if (!entry.resolved) reject(new DOMException('The operation was aborted.', 'AbortError'));
         else { try { entry.controller.error(new Error('aborted')); } catch (e) {} }
@@ -84,23 +92,36 @@ namespace AgentOffice.Taskpane
 
       try {
         var headers = (init && init.headers) || {};
-        window.chrome.webview.postMessage({
+        var message = {
           type: 'agentoffice.stream.start',
           id: id,
           path: abs.pathname + abs.search,
           authorization: headers['Authorization'] || headers['authorization'] || null,
           contentType: headers['Content-Type'] || headers['content-type'] || 'application/json',
           body: (init && typeof init.body === 'string') ? init.body : null
-        });
+        };
+        // Count the actual envelope, including base64 and JSON escaping.
+        if (JSON.stringify(message).length > 24 * 1024 * 1024)
+          throw new DOMException('Combined attachments exceed the chat transfer limit.', 'QuotaExceededError');
+        timer = setTimeout(function () {
+          if (!pending.has(id)) return;
+          forget();
+          try { window.chrome.webview.postMessage({ type: 'agentoffice.stream.cancel', id: id }); } catch (e) {}
+          reject(new DOMException('The Office chat did not respond.', 'TimeoutError'));
+        }, 20000);
+        window.chrome.webview.postMessage(message);
       } catch (e) {
-        pending.delete(id);
+        forget();
         reject(e);
       }
     });
   };
 })();";
 
-        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer
+        {
+            MaxJsonLength = 24 * 1024 * 1024,
+        };
 
         private readonly Control _marshaller;
         private readonly ConcurrentDictionary<string, StreamHandle> _streams =
@@ -234,6 +255,7 @@ namespace AgentOffice.Taskpane
             {
                 StreamHandle done;
                 _streams.TryRemove(id, out done);
+                handle.Cts.Dispose();
             }
         }
 

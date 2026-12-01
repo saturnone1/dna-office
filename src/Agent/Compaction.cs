@@ -31,8 +31,29 @@ namespace AgentOffice.Agent
         public static int Estimate(object payload)
         {
             if (payload == null) return 0;
-            var json = payload as string ?? Json.Serialize(payload);
-            return Math.Max(0, (int)Math.Round(json.Length / (double)CharsPerToken));
+            return (int)Math.Min(int.MaxValue, (EstimateChars(payload) + 3) / CharsPerToken);
+        }
+
+        private static long EstimateChars(object value)
+        {
+            if (value == null) return 4;
+            if (value is string text)
+                return text.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ? 6000 :
+                    text.StartsWith("data:application/pdf", StringComparison.OrdinalIgnoreCase) ? 32000 : text.Length;
+            if (value is IDictionary fields)
+            {
+                long chars = 2;
+                foreach (DictionaryEntry item in fields)
+                    chars += EstimateChars(item.Key) + EstimateChars(item.Value) + 4;
+                return chars;
+            }
+            if (value is IEnumerable sequence)
+            {
+                long chars = 2;
+                foreach (var item in sequence) chars += EstimateChars(item) + 1;
+                return chars;
+            }
+            return 12;
         }
 
         public static bool NeedsCompaction(int estimate, int contextWindow, int maxOutput)

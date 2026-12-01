@@ -111,6 +111,7 @@ export const sessionMessagesResponseSchema = z.object({
   object: z.literal("list"),
   session_id: z.string(),
   data: z.array(sessionMessageSchema),
+  next_offset: z.number().int().nonnegative().nullish(),
 })
 
 // ---------------------------------------------------------------------------

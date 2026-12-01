@@ -39,10 +39,19 @@ namespace AgentOffice.Bridge
             {
                 return new[]
                 {
+                    "split_cell_text", "fill_range", "edit_range_outline",
+                    "edit_table_columns", "edit_sheet_link",
+                    "copy_range", "manage_names", "find_replace_range",
+                    "remove_duplicates", "freeze_worksheet",
+                    "sort_range", "filter_range", "clear_range",
+                    "edit_worksheet", "visual_conditional_format", "edit_pivot",
+                    "edit_power_query", "checkpoint_workbook",
+                    "merge_cells", "edit_sheet_axis", "conditional_format",
+                    "edit_validation",
                     // Core actions (ported from the retired Office.js handlers)
                     "read_range", "read_sheet_names", "read_table", "read_selection",
                     "write_range", "write_formula", "create_sheet", "rename_sheet",
-                    "delete_sheet", "format_range", "create_table", "add_table_row",
+                    "delete_sheet", "format_range", "insert_picture", "create_table", "add_table_row",
                     "sort_table", "create_chart", "configure_chart", "auto_fit",
                     "calculate",
                     // Internal context readers (not agent-facing)
@@ -63,7 +72,7 @@ namespace AgentOffice.Bridge
             {
                 return await _sync.RunAsync(() =>
                 {
-                    req.Target?.Validate();
+                    req.Target?.Validate(req);
                     return Dispatch(req);
                 }, ActionTimeout, req.CancellationToken).ConfigureAwait(false);
             }
@@ -86,6 +95,50 @@ namespace AgentOffice.Bridge
         {
             switch (req.Action)
             {
+                case "split_cell_text":
+                    return GuardWorkbook(req) ?? CoreActions.SplitCellText(_getApp(), req);
+                case "fill_range":
+                    return GuardWorkbook(req) ?? CoreActions.FillRange(_getApp(), req);
+                case "edit_range_outline":
+                    return GuardWorkbook(req) ?? CoreActions.EditRangeOutline(_getApp(), req);
+                case "edit_table_columns":
+                    return GuardWorkbook(req) ?? CoreActions.EditTableColumns(_getApp(), req);
+                case "edit_sheet_link":
+                    return GuardWorkbook(req) ?? CoreActions.EditSheetLink(_getApp(), req);
+                case "copy_range":
+                    return GuardWorkbook(req) ?? CoreActions.CopyRange(_getApp(), req);
+                case "manage_names":
+                    return GuardWorkbook(req) ?? CoreActions.ManageNames(_getApp(), req);
+                case "find_replace_range":
+                    return GuardWorkbook(req) ?? CoreActions.FindReplaceRange(_getApp(), req);
+                case "remove_duplicates":
+                    return GuardWorkbook(req) ?? CoreActions.RemoveRangeDuplicates(_getApp(), req);
+                case "freeze_worksheet":
+                    return GuardWorkbook(req) ?? CoreActions.FreezeWorksheet(_getApp(), req);
+                case "sort_range":
+                    return GuardWorkbook(req) ?? CoreActions.SortRange(_getApp(), req);
+                case "filter_range":
+                    return GuardWorkbook(req) ?? CoreActions.FilterRange(_getApp(), req);
+                case "clear_range":
+                    return GuardWorkbook(req) ?? CoreActions.ClearRange(_getApp(), req);
+                case "edit_worksheet":
+                    return GuardWorkbook(req) ?? CoreActions.EditWorksheet(_getApp(), req);
+                case "visual_conditional_format":
+                    return GuardWorkbook(req) ?? CoreActions.VisualConditionalFormat(_getApp(), req);
+                case "edit_pivot":
+                    return GuardWorkbook(req) ?? CoreActions.EditPivot(_getApp(), req);
+                case "edit_power_query":
+                    return GuardWorkbook(req) ?? CoreActions.EditPowerQuery(_getApp(), req);
+                case "checkpoint_workbook":
+                    return GuardWorkbook(req) ?? CoreActions.CheckpointWorkbook(_getApp(), req);
+                case "merge_cells":
+                    return GuardWorkbook(req) ?? CoreActions.MergeCells(_getApp(), req);
+                case "edit_sheet_axis":
+                    return GuardWorkbook(req) ?? CoreActions.EditSheetAxis(_getApp(), req);
+                case "conditional_format":
+                    return GuardWorkbook(req) ?? CoreActions.ConditionalFormat(_getApp(), req);
+                case "edit_validation":
+                    return GuardWorkbook(req) ?? CoreActions.EditValidation(_getApp(), req);
                 // ---- Core actions (native COM, ex-Office.js) ----
                 case "read_range":
                     return Guarded(req, CoreActions.ReadRange);
@@ -113,6 +166,10 @@ namespace AgentOffice.Bridge
 
                 case "delete_sheet":
                     return Guarded(req, CoreActions.DeleteSheet);
+
+                case "insert_picture":
+                    var guard = GuardWorkbook(req);
+                    return guard ?? CoreActions.InsertPicture(_getApp(), req);
 
                 case "format_range":
                     return Guarded(req, CoreActions.FormatRange);
@@ -215,7 +272,7 @@ namespace AgentOffice.Bridge
             try
             {
                 _getApp().Undo();
-                return Protocol.Ok(req.Id, "Undid the last action in the active workbook");
+                return Protocol.Ok(req.Id, "Requested Undo of Excel's last user-interface action.");
             }
             catch (COMException com)
             {
@@ -227,8 +284,8 @@ namespace AgentOffice.Bridge
                     return Protocol.Fail(
                         req.Id,
                         "Undo failed: there is nothing to undo. Note that programmatic changes " +
-                        "(this bridge included) clear Excel's undo stack — only the user's own " +
-                        "edits are undoable.",
+                        "(this bridge included) clear Excel's undo stack. Recover AI edits from a " +
+                        "previously saved recovery copy or workbook version, if available.",
                         "NOTHING_TO_UNDO");
                 }
                 return MapComError(req.Id, com, "Failed to undo");

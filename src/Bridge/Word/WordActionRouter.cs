@@ -27,6 +27,13 @@ namespace AgentOffice.Bridge.Word
             {
                 return new[]
                 {
+                    "edit_word_style", "edit_word_picture", "compare_word_documents",
+                    "edit_table_of_figures", "edit_bibliography",
+                    "edit_word_links", "edit_word_layout", "edit_content_control",
+                    "manage_comments", "format_word_table", "edit_word_reference",
+                    "edit_table_structure", "edit_list", "edit_header_footer",
+                    "add_comment", "edit_revisions",
+                    "format_text", "insert_picture", "edit_table_cell",
                     "read_document_snapshot", "read_text", "insert_text",
                     "replace_text", "apply_style", "insert_table", "export_pdf",
                 };
@@ -40,7 +47,7 @@ namespace AgentOffice.Bridge.Word
             {
                 return await _sync.RunAsync(() =>
                 {
-                    req.Target?.Validate();
+                    req.Target?.Validate(req);
                     return Dispatch(req);
                 }, ActionTimeout, req.CancellationToken).ConfigureAwait(false);
             }
@@ -63,6 +70,44 @@ namespace AgentOffice.Bridge.Word
         {
             switch (req.Action)
             {
+                case "edit_word_style":
+                    return Guarded(req, WordActions.EditWordStyle);
+                case "edit_word_picture":
+                    return Guarded(req, WordActions.EditWordPicture);
+                case "compare_word_documents":
+                    return Guarded(req, WordActions.CompareWordDocuments);
+                case "edit_table_of_figures":
+                    return Guarded(req, WordActions.EditTableOfFigures);
+                case "edit_bibliography":
+                    return Guarded(req, WordActions.EditBibliography);
+                case "edit_word_links":
+                    return Guarded(req, WordActions.EditLinks);
+                case "edit_word_layout":
+                    return Guarded(req, WordActions.EditWordLayout);
+                case "edit_content_control":
+                    return Guarded(req, WordActions.EditContentControl);
+                case "manage_comments":
+                    return Guarded(req, WordActions.ManageComments);
+                case "format_word_table":
+                    return Guarded(req, WordActions.FormatTableStructure);
+                case "edit_word_reference":
+                    return Guarded(req, WordActions.EditReference);
+                case "edit_table_structure":
+                    return Guarded(req, WordActions.EditTableStructure);
+                case "edit_list":
+                    return Guarded(req, WordActions.EditList);
+                case "edit_header_footer":
+                    return Guarded(req, WordActions.EditHeaderFooter);
+                case "add_comment":
+                    return Guarded(req, WordActions.AddComment);
+                case "edit_revisions":
+                    return Guarded(req, WordActions.EditRevisions);
+                case "insert_picture":
+                    return Guarded(req, WordActions.InsertPicture);
+                case "edit_table_cell":
+                    return Guarded(req, WordActions.EditTableCell);
+                case "format_text":
+                    return Guarded(req, WordActions.FormatText);
                 case "read_document_snapshot":
                     return Guarded(req, WordActions.ReadDocumentSnapshot);
                 case "read_text":
@@ -88,16 +133,16 @@ namespace AgentOffice.Bridge.Word
             BridgeRequest req,
             Func<Interop.Application, BridgeRequest, Dictionary<string, object>> handler)
         {
+            Interop.Application app;
             try
             {
-                var app = _getApp();
+                app = _getApp();
                 if (app.ActiveDocument == null)
                 {
                     return Protocol.Fail(req.Id,
                         "No document is open in Word — open or create one first.",
                         "NO_DOCUMENT");
                 }
-                return handler(app, req);
             }
             catch (COMException com)
             {
@@ -105,6 +150,12 @@ namespace AgentOffice.Bridge.Word
                 return Protocol.Fail(req.Id,
                     "No document is open in Word — open or create one first. (" +
                     com.Message + ")", "NO_DOCUMENT");
+            }
+
+            try { return handler(app, req); }
+            catch (COMException com)
+            {
+                return Protocol.Fail(req.Id, "Word could not execute " + req.Action + ": " + com.Message, "COM_ERROR");
             }
         }
     }

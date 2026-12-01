@@ -10,7 +10,7 @@ namespace AgentOffice.Taskpane
 /// <summary>Intercepts every request on the virtual host (https://app.agentoffice.local) and answers it natively.</summary>
     internal sealed class RequestInterceptor
     {
-        private const string JsonHeaders = "Content-Type: application/json; charset=utf-8\r\n";
+        private const string JsonHeaders = "Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n";
 
         private static readonly Dictionary<string, string> MimeTypes =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -180,7 +180,8 @@ namespace AgentOffice.Taskpane
             {
                 Status = 200,
                 Reason = "OK",
-                Headers = "Content-Type: " + mime + "\r\n",
+                Headers = "Content-Type: " + mime + "\r\n" +
+                    (Path.GetExtension(fullPath).Equals(".html", StringComparison.OrdinalIgnoreCase) ? "Cache-Control: no-store\r\n" : ""),
                 Body = new MemoryStream(File.ReadAllBytes(fullPath)),
             };
         }
@@ -223,6 +224,26 @@ namespace AgentOffice.Taskpane
         private static async System.Threading.Tasks.Task<Answered> ServeAgentAsync(
             string method, string path, byte[] body)
         {
+            var bodyText = body == null ? null : Encoding.UTF8.GetString(body);
+            if (Agent.AgentHost.TryHandleLocalSettings(method, path, bodyText, out var settings))
+                return new Answered
+                {
+                    Status = settings.Key,
+                    Reason = settings.Key == 200 ? "OK" : "Error",
+                    Headers = JsonHeaders,
+                    Body = JsonStream(settings.Value),
+                };
+            if (method == "POST" && path == "/api/settings/provider/check")
+            {
+                var check = await Agent.AgentHost.CheckProviderAsync().ConfigureAwait(false);
+                return new Answered
+                {
+                    Status = check.Key,
+                    Reason = check.Key == 200 ? "OK" : "Error",
+                    Headers = JsonHeaders,
+                    Body = JsonStream(check.Value),
+                };
+            }
             var host = Agent.AgentHost.Current;
             if (host == null)
             {
@@ -234,7 +255,6 @@ namespace AgentOffice.Taskpane
                 };
             }
 
-            var bodyText = body == null ? null : Encoding.UTF8.GetString(body);
             var result = await host.HandleInProcAsync(method, path, bodyText)
                 .ConfigureAwait(false);
 

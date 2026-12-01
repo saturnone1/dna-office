@@ -106,7 +106,7 @@ namespace AgentOffice.Agent
             object toolCalls = null, string usageJson = null)
         {
             // Caller holds Sync.
-            var seq = _nextMessageNumber++;
+            var seq = _nextMessageNumber;
             var message = new AgentMessage
             {
                 Id = "msg_" + seq,
@@ -117,11 +117,10 @@ namespace AgentOffice.Agent
                 UsageJson = usageJson,
                 Timestamp = DateTime.UtcNow,
             };
-            Messages.Add(message);
-            LastActiveAt = message.Timestamp;
+            var previousTitle = Title;
             if (Title == null && role == "user") MaybeAutoTitle(message);
-            if (Owner != null) Owner.OnMessageAppended(this, message, seq);
-            return message;
+            try { return CommitMessage(message, seq); }
+            catch { Title = previousTitle; throw; }
         }
 
 /// <summary>First user message becomes the session title (deterministic, zero tokens — no LLM summarization).</summary>
@@ -142,7 +141,7 @@ namespace AgentOffice.Agent
         public AgentMessage AppendToolMessage(string toolCallId, string toolName, object content)
         {
             // Caller holds Sync.
-            var seq = _nextMessageNumber++;
+            var seq = _nextMessageNumber;
             var message = new AgentMessage
             {
                 Id = "msg_" + seq,
@@ -152,10 +151,29 @@ namespace AgentOffice.Agent
                 ToolName = toolName,
                 Timestamp = DateTime.UtcNow,
             };
+            return CommitMessage(message, seq);
+        }
+
+        private AgentMessage CommitMessage(AgentMessage message, int seq)
+        {
+            if (Owner != null) seq = Owner.OnMessageAppended(this, message, seq);
+            message.Id = "msg_" + seq;
+            _nextMessageNumber = seq + 1;
             Messages.Add(message);
             LastActiveAt = message.Timestamp;
-            if (Owner != null) Owner.OnMessageAppended(this, message, seq);
             return message;
+        }
+
+        internal void RefreshFrom(AgentSession snapshot)
+        {
+            Title = snapshot.Title;
+            LastActiveAt = snapshot.LastActiveAt;
+            InputTokens = snapshot.InputTokens;
+            OutputTokens = snapshot.OutputTokens;
+            Cost = snapshot.Cost;
+            Messages.Clear();
+            Messages.AddRange(snapshot.Messages);
+            _nextMessageNumber = snapshot._nextMessageNumber;
         }
 
 /// <summary>Rebuild a message from storage without re-persisting it.</summary>
@@ -182,6 +200,9 @@ namespace AgentOffice.Agent
             return message;
         }
 
+        internal int? ListMessageCount;
+        internal string ListPreview;
+
         public Dictionary<string, object> ToApiJson()
         {
             string preview = null;
@@ -206,11 +227,11 @@ namespace AgentOffice.Agent
                 ["title"] = Title,
                 ["started_at"] = Iso(CreatedAt),
                 ["last_active"] = Iso(LastActiveAt),
-                ["message_count"] = messageCount,
+                ["message_count"] = ListMessageCount ?? messageCount,
                 ["input_tokens"] = InputTokens,
                 ["output_tokens"] = OutputTokens,
                 ["cost"] = Cost,
-                ["preview"] = preview,
+                ["preview"] = ListPreview ?? preview,
                 ["has_system_prompt"] = !string.IsNullOrEmpty(SystemPrompt),
                 ["has_model_config"] = false,
             };
@@ -276,37 +297,59 @@ namespace AgentOffice.Agent
         private readonly Dictionary<string, AgentSession> _sessions =
             new Dictionary<string, AgentSession>(StringComparer.Ordinal);
         private readonly object _sync = new object();
-        private readonly SqliteDb _db;    // null → memory-only fallback
+        private readonly string _leaseDirectory;
+        private SqliteDb _db;
+        private readonly string _databasePath;
+        private DateTime _retryAfter;
+        private bool _disposed;
 
         public SessionStore(string dataDirectory)
         {
-            SqliteDb db = null;
+            _leaseDirectory = System.IO.Path.Combine(dataDirectory, "session-locks");
+            _databasePath = System.IO.Path.Combine(dataDirectory, "agent.db");
+            lock (_sync) TryOpen();
+        }
+
+        private bool TryOpen()
+        {
+            if (_db != null) return true;
+            if (_disposed || DateTime.UtcNow < _retryAfter) return false;
+            SqliteDb opened = null;
             try
             {
-                var path = System.IO.Path.Combine(dataDirectory, "agent.db");
-                db = SqliteDb.Open(path);
-                InitializeSchema(db);
-                _db = db;
-                LoadAll();
-                Bridge.Log.Info("Session store: SQLite at " + path +
-                    " (" + _sessions.Count + " session(s) loaded)");
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_databasePath));
+                opened = SqliteDb.Open(_databasePath);
+                InitializeSchema(opened);
+                _db = opened;
+                return true;
             }
             catch (Exception ex)
             {
-                if (db != null) { try { db.Dispose(); } catch { /* best effort */ } }
-                Bridge.Log.Error(
-                    "Session store: SQLite unavailable, sessions are memory-only this run", ex);
+                try { opened?.Dispose(); } catch { }
+                _retryAfter = DateTime.UtcNow.AddSeconds(2);
+                Bridge.Log.Error("Chat storage is temporarily unavailable.", ex);
+                return false;
             }
         }
 
-/// <summary>False when running in the degraded memory-only mode.</summary>
-        public bool IsPersistent { get { return _db != null; } }
+        private void RequireStore()
+        {
+            if (!TryOpen())
+                throw new Bridge.BridgeException("storage_unavailable", "Conversation storage is unavailable. Try again in a few seconds. No new messages were saved.");
+        }
+
+        public bool IsPersistent
+        {
+            get { lock (_sync) return TryOpen(); }
+        }
 
         public void Dispose()
         {
             lock (_sync)
             {
+                _disposed = true;
                 if (_db != null) _db.Dispose();
+                _db = null;
             }
         }
 
@@ -318,6 +361,7 @@ namespace AgentOffice.Agent
         {
             lock (_sync)
             {
+                RequireStore();
                 var id = !string.IsNullOrWhiteSpace(requestedId)
                     ? requestedId.Trim()
                     : "ses_" + Guid.NewGuid().ToString("N");
@@ -338,25 +382,18 @@ namespace AgentOffice.Agent
 
                 if (_db != null)
                 {
-                    try
+                    using (var stmt = _db.Prepare(
+                        "INSERT INTO session (id, title, model, system_prompt," +
+                        " created_at, last_active_at, input_tokens, output_tokens)" +
+                        " VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0)"))
                     {
-                        using (var stmt = _db.Prepare(
-                            "INSERT INTO session (id, title, model, system_prompt," +
-                            " created_at, last_active_at, input_tokens, output_tokens)" +
-                            " VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0)"))
-                        {
-                            stmt.Bind(1, session.Id)
-                                .Bind(2, session.Title)
-                                .Bind(3, session.Model)
-                                .Bind(4, session.SystemPrompt)
-                                .Bind(5, AgentSession.Iso(session.CreatedAt))
-                                .Bind(6, AgentSession.Iso(session.LastActiveAt));
-                            stmt.Step();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Bridge.Log.Error("Session row insert failed (kept in memory)", ex);
+                        stmt.Bind(1, session.Id)
+                            .Bind(2, session.Title)
+                            .Bind(3, session.Model)
+                            .Bind(4, session.SystemPrompt)
+                            .Bind(5, AgentSession.Iso(session.CreatedAt))
+                            .Bind(6, AgentSession.Iso(session.LastActiveAt));
+                        stmt.Step();
                     }
                 }
 
@@ -367,41 +404,106 @@ namespace AgentOffice.Agent
 
         public AgentSession Get(string id)
         {
+            if (id == null) return null;
+            AgentSession cached;
             lock (_sync)
             {
-                AgentSession session;
-                return id != null && _sessions.TryGetValue(id, out session)
-                    ? session : null;
+                RequireStore();
+                _sessions.TryGetValue(id, out cached);
+                if (cached == null)
+                {
+                    if (!ReadSessions(id).TryGetValue(id, out cached)) return null;
+                    _sessions[id] = cached;
+                    return cached;
+                }
+            }
+            lock (cached.Sync)
+            {
+                if (cached.RunActive) return cached;
+                return Refresh(cached) ? cached : null;
+            }
+        }
+
+        private bool Refresh(AgentSession session)
+        {
+            if (_db == null) return true;
+            lock (_sync)
+            {
+                AgentSession latest;
+                if (!ReadSessions(session.Id).TryGetValue(session.Id, out latest))
+                {
+                    _sessions.Remove(session.Id);
+                    return false;
+                }
+                session.RefreshFrom(latest);
+                return true;
+            }
+        }
+
+        // Office hosts are separate processes. Keep a file lease for the whole
+        // turn (including approval) so tool-call batches cannot interleave.
+        private IDisposable AcquireLease(string id)
+        {
+            if (_db == null) return null;
+            System.IO.Directory.CreateDirectory(_leaseDirectory);
+            string fileName;
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                fileName = Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(id)))
+                    .Replace('/', '_').Replace('+', '-');
+            try
+            {
+                return new System.IO.FileStream(System.IO.Path.Combine(_leaseDirectory, fileName),
+                    System.IO.FileMode.OpenOrCreate, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None);
+            }
+            catch (System.IO.IOException ex) when ((ex.HResult & 0xFFFF) == 32 || (ex.HResult & 0xFFFF) == 33)
+            {
+                throw new Bridge.BridgeException("run_active", "This conversation is in use in another Office window.");
+            }
+        }
+
+        internal IDisposable BeginRun(AgentSession session)
+        {
+            var lease = AcquireLease(session.Id);
+            try
+            {
+                lock (session.Sync)
+                {
+                    if (session.RunActive)
+                        throw new Bridge.BridgeException("run_active", "This conversation is already running.");
+                    if (!Refresh(session))
+                        throw new Bridge.BridgeException("not_found", "This conversation was deleted.");
+                    session.RunActive = true;
+                }
+                return lease;
+            }
+            catch
+            {
+                lease?.Dispose();
+                throw;
             }
         }
 
         public bool Delete(string id)
         {
+            var session = Get(id);
+            if (session == null) return false;
+            using (AcquireLease(id))
+            lock (session.Sync)
             lock (_sync)
             {
-                if (id == null || !_sessions.Remove(id)) return false;
-
+                if (session.RunActive)
+                    throw new Bridge.BridgeException("run_active", "Stop the active conversation before deleting it.");
                 if (_db != null)
                 {
-                    try
+                    // Foreign keys are enabled; one statement removes the
+                    // session and its messages atomically.
+                    using (var stmt = _db.Prepare("DELETE FROM session WHERE id = ?1"))
                     {
-                        using (var stmt = _db.Prepare("DELETE FROM message WHERE session_id = ?1"))
-                        {
-                            stmt.Bind(1, id);
-                            stmt.Step();
-                        }
-                        using (var stmt = _db.Prepare("DELETE FROM session WHERE id = ?1"))
-                        {
-                            stmt.Bind(1, id);
-                            stmt.Step();
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Bridge.Log.Error("Session row delete failed", ex);
+                        stmt.Bind(1, id);
+                        stmt.Step();
                     }
                 }
-                return true;
+                return _sessions.Remove(id);
             }
         }
 
@@ -410,17 +512,44 @@ namespace AgentOffice.Agent
         {
             lock (_sync)
             {
-                return _sessions.Values
+                RequireStore();
+                return ReadSessions(null, includeMessages: false).Values
                     .OrderByDescending(s => s.LastActiveAt)
                     .Skip(Math.Max(0, offset))
                     .Take(Math.Max(1, limit))
+                    .Select(ReadListMetadata)
                     .ToList();
             }
         }
 
+        private AgentSession ReadListMetadata(AgentSession session)
+        {
+            using (var stmt = _db.Prepare("SELECT (SELECT COUNT(*) FROM message WHERE session_id=?1)," +
+                " (SELECT CASE WHEN content_type='text' THEN substr(content,1,81) ELSE '[attachment]' END" +
+                " FROM message WHERE session_id=?1 AND role='user' ORDER BY seq LIMIT 1)"))
+            {
+                stmt.Bind(1, session.Id);
+                if (stmt.Step())
+                {
+                    session.ListMessageCount = (int)stmt.ColInt64(0);
+                    var preview = stmt.ColText(1);
+                    session.ListPreview = preview != null && preview.Length > 80 ? preview.Substring(0, 80) + "..." : preview;
+                }
+            }
+            return session;
+        }
+
         public int Count
         {
-            get { lock (_sync) { return _sessions.Count; } }
+            get
+            {
+                lock (_sync)
+                {
+                    RequireStore();
+                    using (var stmt = _db.Prepare("SELECT COUNT(*) FROM session"))
+                        return stmt.Step() ? (int)stmt.ColInt64(0) : 0;
+                }
+            }
         }
 
         // ==================================================================
@@ -428,15 +557,21 @@ namespace AgentOffice.Agent
         // ==================================================================
 
 /// <summary>Persist an appended message + bump the session's last_active_at.</summary>
-        internal void OnMessageAppended(AgentSession session, AgentMessage message, int seq)
+        internal int OnMessageAppended(AgentSession session, AgentMessage message, int seq)
         {
-            if (_db == null) return;
+            if (_db == null) throw new Bridge.BridgeException("storage_unavailable", "Conversation storage is unavailable.");
+            string contentText, contentType;
+            EncodeContent(message.Content, out contentText, out contentType);
             lock (_sync)
             {
+                _db.Exec("BEGIN IMMEDIATE");
                 try
                 {
-                    string contentText, contentType;
-                    EncodeContent(message.Content, out contentText, out contentType);
+                    using (var count = _db.Prepare("SELECT COALESCE(MAX(seq), 0) FROM message WHERE session_id = ?1"))
+                    {
+                        count.Bind(1, session.Id);
+                        if (count.Step()) seq = Math.Max(seq, checked((int)count.ColInt64(0) + 1));
+                    }
 
                     using (var stmt = _db.Prepare(
                         "INSERT INTO message (session_id, seq, role, content, content_type," +
@@ -458,17 +593,20 @@ namespace AgentOffice.Agent
                         stmt.Step();
                     }
                     using (var stmt = _db.Prepare(
-                        "UPDATE session SET last_active_at = ?2, title = ?3 WHERE id = ?1"))
+                        "UPDATE session SET last_active_at = ?2, title = COALESCE(title, ?3) WHERE id = ?1"))
                     {
                         stmt.Bind(1, session.Id)
-                            .Bind(2, AgentSession.Iso(session.LastActiveAt))
+                            .Bind(2, AgentSession.Iso(message.Timestamp))
                             .Bind(3, session.Title);
                         stmt.Step();
                     }
+                    _db.Exec("COMMIT");
+                    return seq;
                 }
-                catch (Exception ex)
+                catch
                 {
-                    Bridge.Log.Error("Message row insert failed (kept in memory)", ex);
+                    _db.Exec("ROLLBACK");
+                    throw;
                 }
             }
         }
@@ -512,64 +650,76 @@ namespace AgentOffice.Agent
 
         private static void InitializeSchema(SqliteDb db)
         {
-            db.Exec("PRAGMA journal_mode = WAL;");
             db.Exec("PRAGMA busy_timeout = 3000;");
+            db.Exec("PRAGMA journal_mode = WAL;");
             db.Exec("PRAGMA foreign_keys = ON;");
 
-            var version = 0;
-            using (var stmt = db.Prepare("PRAGMA user_version"))
+            db.Exec("BEGIN IMMEDIATE");
+            try
             {
-                if (stmt.Step()) version = (int)stmt.ColInt64(0);
-            }
+                var version = 0;
+                using (var stmt = db.Prepare("PRAGMA user_version"))
+                {
+                    if (stmt.Step()) version = (int)stmt.ColInt64(0);
+                }
 
-            if (version < 1)
-            {
-                // v1 — initial schema. Message id is derived ("msg_" + seq);
-                // content holds raw text or JSON parts per content_type.
-                db.Exec(
-                    "CREATE TABLE IF NOT EXISTS session (" +
-                    "  id TEXT PRIMARY KEY," +
-                    "  title TEXT," +
-                    "  model TEXT," +
-                    "  system_prompt TEXT," +
-                    "  created_at TEXT NOT NULL," +
-                    "  last_active_at TEXT NOT NULL," +
-                    "  input_tokens INTEGER NOT NULL DEFAULT 0," +
-                    "  output_tokens INTEGER NOT NULL DEFAULT 0" +
-                    ");" +
-                    "CREATE TABLE IF NOT EXISTS message (" +
-                    "  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE," +
-                    "  seq INTEGER NOT NULL," +
-                    "  role TEXT NOT NULL," +
-                    "  content TEXT," +
-                    "  content_type TEXT NOT NULL DEFAULT 'text'," +
-                    "  tool_call_id TEXT," +
-                    "  tool_calls TEXT," +
-                    "  tool_name TEXT," +
-                    "  finish_reason TEXT," +
-                    "  created_at TEXT NOT NULL," +
-                    "  PRIMARY KEY (session_id, seq)" +
-                    ");");
+                if (version < 1)
+                {
+                    // v1 — initial schema. Message id is derived ("msg_" + seq);
+                    // content holds raw text or JSON parts per content_type.
+                    db.Exec(
+                        "CREATE TABLE IF NOT EXISTS session (" +
+                        "  id TEXT PRIMARY KEY," +
+                        "  title TEXT," +
+                        "  model TEXT," +
+                        "  system_prompt TEXT," +
+                        "  created_at TEXT NOT NULL," +
+                        "  last_active_at TEXT NOT NULL," +
+                        "  input_tokens INTEGER NOT NULL DEFAULT 0," +
+                        "  output_tokens INTEGER NOT NULL DEFAULT 0" +
+                        ");" +
+                        "CREATE TABLE IF NOT EXISTS message (" +
+                        "  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE," +
+                        "  seq INTEGER NOT NULL," +
+                        "  role TEXT NOT NULL," +
+                        "  content TEXT," +
+                        "  content_type TEXT NOT NULL DEFAULT 'text'," +
+                        "  tool_call_id TEXT," +
+                        "  tool_calls TEXT," +
+                        "  tool_name TEXT," +
+                        "  finish_reason TEXT," +
+                        "  created_at TEXT NOT NULL," +
+                        "  PRIMARY KEY (session_id, seq)" +
+                        ");");
+                }
+                if (version < 2)
+                {
+                    // v2 — Phase 5 context management: per-session spend +
+                    // per-message usage blob (footer metrics, cost accounting).
+                    db.Exec(
+                        "ALTER TABLE session ADD COLUMN cost REAL NOT NULL DEFAULT 0;" +
+                        "ALTER TABLE message ADD COLUMN usage TEXT;");
+                }
+                if (version < SchemaVersion)
+                    db.Exec("PRAGMA user_version = " + SchemaVersion + ";");
+                db.Exec("COMMIT");
             }
-            if (version < 2)
+            catch
             {
-                // v2 — Phase 5 context management: per-session spend +
-                // per-message usage blob (footer metrics, cost accounting).
-                db.Exec(
-                    "ALTER TABLE session ADD COLUMN cost REAL NOT NULL DEFAULT 0;" +
-                    "ALTER TABLE message ADD COLUMN usage TEXT;");
+                db.Exec("ROLLBACK");
+                throw;
             }
-            if (version != SchemaVersion)
-                db.Exec("PRAGMA user_version = " + SchemaVersion + ";");
         }
 
 /// <summary>Eagerly load every session + message into the cache.</summary>
-        private void LoadAll()
+        private Dictionary<string, AgentSession> ReadSessions(string id, bool includeMessages = true)
         {
+            var records = new Dictionary<string, AgentSession>(StringComparer.Ordinal);
             using (var stmt = _db.Prepare(
                 "SELECT id, title, model, system_prompt, created_at, last_active_at," +
-                " input_tokens, output_tokens, cost FROM session"))
+                " input_tokens, output_tokens, cost FROM session" + (id == null ? "" : " WHERE id = ?1")))
             {
+                if (id != null) stmt.Bind(1, id);
                 while (stmt.Step())
                 {
                     var session = new AgentSession
@@ -585,19 +735,21 @@ namespace AgentOffice.Agent
                         Cost = stmt.ColDouble(8),
                         Owner = this,
                     };
-                    _sessions[session.Id] = session;
+                    records[session.Id] = session;
                 }
             }
 
+            if (!includeMessages || records.Count == 0) return records;
             using (var stmt = _db.Prepare(
                 "SELECT session_id, seq, role, content, content_type, tool_call_id," +
                 " tool_calls, tool_name, finish_reason, created_at, usage" +
-                " FROM message ORDER BY session_id, seq"))
+                " FROM message" + (id == null ? "" : " WHERE session_id = ?1") + " ORDER BY session_id, seq"))
             {
+                if (id != null) stmt.Bind(1, id);
                 while (stmt.Step())
                 {
                     AgentSession session;
-                    if (!_sessions.TryGetValue(stmt.ColText(0), out session))
+                    if (!records.TryGetValue(stmt.ColText(0), out session))
                         continue; // orphan row — ignore
 
                     var contentText = stmt.ColText(3);
@@ -635,6 +787,7 @@ namespace AgentOffice.Agent
                         AgentSession.ParseIso(stmt.ColText(9)), stmt.ColText(10));
                 }
             }
+            return records;
         }
 
         private static void EncodeContent(object content, out string text, out string type)

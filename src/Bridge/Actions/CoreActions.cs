@@ -7,7 +7,7 @@ using Excel = Microsoft.Office.Interop.Excel;
 namespace AgentOffice.Bridge
 {
 /// <summary>The 17 core Excel actions (plus the two internal context readers), ported from the retired Office.js handlers.</summary>
-    internal static class CoreActions
+    internal static partial class CoreActions
     {
         // ==================================================================
         // Reads
@@ -24,7 +24,7 @@ namespace AgentOffice.Bridge
                 Excel.Range range;
                 if (!string.IsNullOrWhiteSpace(rangeAddress))
                 {
-                    range = ResolveRange(app, sheet, rangeAddress);
+                    range = ResolveRange(app, sheet, rangeAddress, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
                 }
                 else
                 {
@@ -37,16 +37,16 @@ namespace AgentOffice.Bridge
                 var cols = (int)range.Columns.Count;
                 var address = FriendlyAddress(range);
 
-                return Protocol.Ok(
-                    req.Id,
-                    "Successfully read " + (rows * cols) + " cell(s) from " + address,
-                    new Dictionary<string, object>
-                    {
-                        ["address"] = address,
-                        ["rowCount"] = rows,
-                        ["columnCount"] = cols,
-                        ["values"] = Normalize2D(ActionRouter.ConvertResult(range.Value2)),
-                    });
+                if ((long)rows * cols > 50000)
+                    return Protocol.Fail(req.Id, "Read up to 50,000 cells per call. Specify a smaller range.", "RANGE_TOO_LARGE");
+                var data = new Dictionary<string, object>
+                {
+                    ["address"] = address, ["rowCount"] = rows, ["columnCount"] = cols,
+                    ["values"] = Normalize2D(ActionRouter.ConvertResult(range.Value2))
+                };
+                if (Protocol.GetBool(req.Params, "includeFormulas"))
+                    data["formulasOrConstants"] = Normalize2D(ActionRouter.ConvertResult(range.Formula));
+                return Protocol.Ok(req.Id, "Successfully read " + (rows * cols) + " cell(s) from " + address, data);
             }
             catch (BridgeException bex) { return Protocol.Fail(req.Id, bex.Message, bex.Code); }
             catch (COMException com) { return ActionRouter.MapComError(req.Id, com, "Failed to read range"); }
@@ -164,7 +164,7 @@ namespace AgentOffice.Bridge
                 var matrix = ToMatrix(rawValues, out rows, out cols);
 
                 var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
-                var topLeft = (Excel.Range)ResolveRange(app, sheet, rangeAddress).Cells[1, 1];
+                var topLeft = (Excel.Range)ResolveRange(app, sheet, rangeAddress, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet"))).Cells[1, 1];
                 var target = topLeft.Resize[rows, cols];
                 target.Value2 = matrix;
 
@@ -200,7 +200,7 @@ namespace AgentOffice.Bridge
                     formula = "=" + formula;
 
                 var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
-                var range = ResolveRange(app, sheet, cell);
+                var range = ResolveRange(app, sheet, cell, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
                 SetFormula(range, formula);
 
                 var address = FriendlyAddress(range);
@@ -310,6 +310,19 @@ namespace AgentOffice.Bridge
         // ==================================================================
 
 /// <summary>Format_range { sheet?, range, bold?, italic?, fill?, font_color?, font_size?, number_format?</summary>
+        public static Dictionary<string, object> InsertPicture(Excel.Application app, BridgeRequest req)
+        {
+            var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
+            var range = ResolveRange(app, sheet, Protocol.GetString(req.Params, "cell") ?? "A1", !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
+            return PictureSource.Use(req, path =>
+            {
+                sheet.Shapes.AddPicture(path, Microsoft.Office.Core.MsoTriState.msoFalse,
+                    Microsoft.Office.Core.MsoTriState.msoTrue,
+                    (float)(double)range.Left, (float)(double)range.Top, -1, -1);
+                return Protocol.Ok(req.Id, "Inserted a picture at " + FriendlyAddress(range));
+            });
+        }
+
         public static Dictionary<string, object> FormatRange(Excel.Application app, BridgeRequest req)
         {
             try
@@ -319,8 +332,10 @@ namespace AgentOffice.Bridge
                     return Protocol.Fail(req.Id, "Missing parameter: range", "INVALID_PARAMS");
 
                 var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
-                var range = ResolveRange(app, sheet, rangeAddress);
+                var range = ResolveRange(app, sheet, rangeAddress, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
 
+                var fill = Protocol.GetColor(req.Params, "fill");
+                var fontColor = Protocol.GetColor(req.Params, "font_color");
                 var applied = new List<object>();
 
                 if (HasKey(req.Params, "bold"))
@@ -335,25 +350,15 @@ namespace AgentOffice.Bridge
                     range.Font.Italic = v;
                     applied.Add("italic=" + (v ? "true" : "false"));
                 }
-                var fill = Protocol.GetString(req.Params, "fill");
-                if (fill != null)
+                if (fill.HasValue)
                 {
-                    var color = ParseOleColor(fill);
-                    if (color.HasValue)
-                    {
-                        range.Interior.Color = color.Value;
-                        applied.Add("fill=" + fill);
-                    }
+                    range.Interior.Color = fill.Value;
+                    applied.Add("fill=" + req.Params["fill"]);
                 }
-                var fontColor = Protocol.GetString(req.Params, "font_color");
-                if (fontColor != null)
+                if (fontColor.HasValue)
                 {
-                    var color = ParseOleColor(fontColor);
-                    if (color.HasValue)
-                    {
-                        range.Font.Color = color.Value;
-                        applied.Add("font_color=" + fontColor);
-                    }
+                    range.Font.Color = fontColor.Value;
+                    applied.Add("font_color=" + req.Params["font_color"]);
                 }
                 var fontSize = Protocol.GetDouble(req.Params, "font_size");
                 if (fontSize.HasValue)
@@ -394,7 +399,7 @@ namespace AgentOffice.Bridge
                     return Protocol.Fail(req.Id, "Missing parameter: range", "INVALID_PARAMS");
 
                 var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
-                var range = ResolveRange(app, sheet, rangeAddress);
+                var range = ResolveRange(app, sheet, rangeAddress, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
 
                 range.EntireColumn.AutoFit();
                 range.EntireRow.AutoFit();
@@ -428,7 +433,7 @@ namespace AgentOffice.Bridge
                     Protocol.GetBool(req.Params, "has_headers");
 
                 var sheet = ResolveSheet(app, Protocol.GetString(req.Params, "sheet"));
-                var range = ResolveRange(app, sheet, rangeAddress);
+                var range = ResolveRange(app, sheet, rangeAddress, !string.IsNullOrWhiteSpace(Protocol.GetString(req.Params, "sheet")));
 
                 var table = sheet.ListObjects.Add(
                     Excel.XlListObjectSourceType.xlSrcRange,
@@ -885,14 +890,16 @@ namespace AgentOffice.Bridge
         }
 
 /// <summary>Resolve a range on a sheet.</summary>
-        private static Excel.Range ResolveRange(Excel.Application app, Excel.Worksheet sheet, string address)
+        private static Excel.Range ResolveRange(Excel.Application app, Excel.Worksheet sheet, string address, bool sheetSpecified = false)
         {
             var addr = (address ?? string.Empty).Trim();
             var bang = addr.IndexOf('!');
             if (bang > 0)
             {
                 var prefix = addr.Substring(0, bang).Trim('\'');
-                sheet = ResolveSheet(app, prefix);
+                if (sheetSpecified && !string.Equals(sheet.Name, prefix.Replace("''", "'"), StringComparison.OrdinalIgnoreCase))
+                    throw new BridgeException("SHEET_CONFLICT", "The sheet name and range address specify different worksheets.");
+                sheet = ResolveSheet(app, prefix.Replace("''", "'"));
                 addr = addr.Substring(bang + 1);
             }
 
@@ -1003,21 +1010,6 @@ namespace AgentOffice.Bridge
             catch
             {
                 range.Formula = formula;
-            }
-        }
-
-/// <summary>"#RRGGBB" / CSS color name → OLE_COLOR (R | G&lt;&lt;8 | B&lt;&lt;16).</summary>
-        private static int? ParseOleColor(string value)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return null;
-            try
-            {
-                var c = System.Drawing.ColorTranslator.FromHtml(value.Trim());
-                return c.R | (c.G << 8) | (c.B << 16);
-            }
-            catch
-            {
-                return null;
             }
         }
 

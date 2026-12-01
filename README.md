@@ -8,11 +8,11 @@
 # DnA Office
 
 Personal UI fork of [Agent Office](https://github.com/blazzbyte/agent-office).
-Current personal build: **1.1.10 — COM / VSTO only**. Korean UI and response-language
+Current personal build: **1.1.20 — COM / VSTO only**. Korean UI and response-language
 support, persistent approval preferences, and LIG branding are included. Office.js
 has been removed. Settings saves handle shared-reader file replacement conflicts.
 
-See [patch notes](docs/DNA-OFFICE-1.1.10.txt) and
+For the 1.1.10 transition, see [patch notes](docs/DNA-OFFICE-1.1.10.txt) and
 [the verification report](docs/COM-ONLY-REVIEW-1.1.10.md). Company Office 2024/Fasoo
 compatibility and the reported company-PC save failure remain unverified in that environment.
 Build with `scripts/Build-Local.ps1`; local installers are generated under
@@ -41,12 +41,22 @@ The agent exposes actions tailored to the active Office app:
 
 - **Excel** — read/write ranges, tables, charts, formatting, pivot tables,
   Power Query, goal seek, sheet protection, PDF export, native equation
-  insertion, range capture (vision), and Ribbon command execution.
-- **Word** — read/write paragraphs, styles, tables, find & replace, and PDF
-  export.
-- **PowerPoint** — read slides, add/duplicate/delete slides, edit text, insert
-  text boxes, shapes, tables and pictures, apply themes, speaker notes, and
-  PDF export.
+  insertion, range capture (vision), cell merging, row/column edits,
+  range sort/filter/clear, sheet copy/move/hide, visual conditional formatting,
+  data validation inspection, pivot and Power Query editing, text splitting,
+  autofill, outlines, table columns, cell hyperlinks, and Ribbon commands.
+- **Word** — read/write paragraphs, format text and shading, work with
+  table structure and cells, lists, headers/footers, page numbers, comments,
+  tracked changes, custom styles, picture formatting, document comparison,
+  tables of contents and figures, citations, footnotes, find & replace, and PDF export.
+- **PowerPoint** — read and capture slides, add/duplicate/move/delete slides,
+  edit text and shapes, set slide backgrounds, insert tables, apply themes,
+  edit speaker notes, arrange and group shapes, crop and replace pictures,
+  edit embedded chart data, set animations and transitions, edit master
+  styles and layouts, manage sections, find/replace slide text, edit chart labels
+  and gridlines, open the native caption dialog, and export PDF.
+- **All three apps** — generate pictures with a configured image provider
+  and embed them in the document. Users can also insert existing image files.
 
 Everything runs **locally and in-process**: no open ports, no proxy — the only
 traffic that leaves your machine is the LLM API you configured yourself.
@@ -73,9 +83,9 @@ Everything installs per-user — **no admin rights needed**.
 ### 1. Install the add-in
 
 For this DnA Office fork, close all Office apps and run the locally built
-`DnAOffice-1.1.10.msi`. Build it with `scripts/Build-Local.ps1`; the output is
-`installer/out/DnAOffice-1.1.10.msi`. Installers are not tracked in Git.
-See [the current build and verification report](docs/COM-ONLY-REVIEW-1.1.10.md)
+`DnAOffice-1.1.20.msi`. Build it with `scripts/Build-Local.ps1`; the output is
+`installer/out/DnAOffice-1.1.20.msi`. Installers are not tracked in Git.
+See [the 1.1.10 verification report](docs/COM-ONLY-REVIEW-1.1.10.md)
 for what has been checked and which company-PC checks remain pending.
 The upstream [Agent Office releases](https://github.com/blazzbyte/agent-office/releases)
 provide the original application and do not include this fork’s changes.
@@ -88,6 +98,13 @@ unsigned builds (see [Roadmap](#roadmap)); it appears only once.
 The **DnA Office** taskpane opens on the right.
 
 ### 3. Configure the model
+
+From the Windows Start menu, open **DnA Office Settings** to save the model ID,
+API endpoint, and API key under the current Windows account. Office can be closed.
+The standalone app also lets you recover an unreadable settings file after
+confirming that the original should be backed up.
+
+From an Office taskpane:
 
 1. Click the **settings icon** in the taskpane header.
 2. Select your provider preset (or enter a custom base URL).

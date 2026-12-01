@@ -70,10 +70,10 @@ export function ChatSection(): React.JSX.Element {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 
-  const { messages, isLoading, toolProgress, sendMessage, stopGeneration } = useChat()
+  const { messages, isLoading, toolProgress, sendMessage, sendError, stopGeneration } = useChat()
   const { status, gatewayVersion, hostApp, providerConfigured, providerModel } = useConnection()
   const { status: bridgeStatus, version: bridgeVersion } = useBridge()
-  const { sessionId, isInitializing, newSession, switchSession } = useSession()
+  const { sessionId, isInitializing, initError, newSession, switchSession } = useSession()
 
   const hasMessages = messages.length > 0
 
@@ -129,10 +129,10 @@ export function ChatSection(): React.JSX.Element {
   // ---------------------------------------------------------------------------
 
   const handleSubmit = useCallback(
-    async (text: string, attachments: MessageAttachment[]): Promise<void> => {
+    async (text: string, attachments: MessageAttachment[]): Promise<boolean> => {
       // Sending always pins the view to the latest message
       pinToBottom()
-      await sendMessage(text, attachments)
+      return sendMessage(text, attachments)
     },
     [pinToBottom, sendMessage],
   )
@@ -149,7 +149,7 @@ export function ChatSection(): React.JSX.Element {
   const handleNewChat = useCallback(async (): Promise<void> => {
     // Stop the visible stream before resetting — the gateway may keep
     // processing in the background, but this view stops receiving data.
-    if (isLoading) stopGeneration()
+    stopGeneration()
     pinToBottom()
     await newSession()
     inputRef.current?.focus()
@@ -157,7 +157,7 @@ export function ChatSection(): React.JSX.Element {
 
   const handleSwitchSession = useCallback(
     async (id: string): Promise<void> => {
-      if (isLoading) stopGeneration()
+      stopGeneration()
       pinToBottom()
       await switchSession(id)
     },
@@ -203,6 +203,7 @@ export function ChatSection(): React.JSX.Element {
           onScroll={handleScroll}
           className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
         >
+          {(initError || sendError) && <p role="alert" className="px-3 py-2 text-xs text-destructive">{initError || sendError}</p>}
           {isInitializing && !hasMessages ? (
             <MessageListSkeleton />
           ) : hasMessages ? (

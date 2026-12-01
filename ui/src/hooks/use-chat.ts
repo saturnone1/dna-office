@@ -38,7 +38,7 @@ export function useChat() {
   const setContextUsage = useChatStore((s) => s.setContextUsage)
   const setSessionCost = useChatStore((s) => s.setSessionCost)
 
-  const { ensureSession, clearSession } = useSession()
+  const { ensureSession, clearSession, initError: sendError } = useSession()
 
   // Keep a ref to the active AbortController so `stopGeneration` can cancel it.
   const abortCtrlRef = useRef<AbortController | null>(null)
@@ -80,26 +80,38 @@ export function useChat() {
   // ---------------------------------------------------------------------------
 
   const sendMessage = useCallback(
-    async (content: string, attachments?: MessageAttachment[]): Promise<void> => {
+    async (content: string, attachments?: MessageAttachment[]): Promise<boolean> => {
       const trimmed = content.trim()
-      if ((!trimmed && !attachments?.length) || isLoading) return
-
-      // Ensure a host session exists.
-      const sessionId = await ensureSession()
-      if (!sessionId) {
-        logger.error("useChat.sendMessage: no session available, aborting send")
-        return
-      }
-
-      // Convert attachments to wire parts (PDF → native file part when the
-      // model advertises pdf input, else local pdf.js page images).
-      const accepts = selectModelAccepts(useConnectionStore.getState())
-      const wireContent = await buildWireContent(trimmed, attachments, {
-        image: accepts.image,
-        pdf: accepts.pdf,
-      })
-
+      if ((!trimmed && !attachments?.length) || abortCtrlRef.current || useChatStore.getState().isLoading)
+        return false
+      const controller = new AbortController()
+      abortCtrlRef.current = controller
       setLoading(true)
+      const isCurrent = () => abortCtrlRef.current === controller && !controller.signal.aborted
+      const finish = () => {
+        if (!isCurrent()) return
+        abortCtrlRef.current = null
+        clearToolProgress()
+        setLoading(false)
+      }
+      let sessionId: string | null
+      let wireContent: Awaited<ReturnType<typeof buildWireContent>>
+      try {
+        sessionId = await ensureSession()
+        if (!isCurrent()) return true
+        if (!sessionId) { finish(); return false }
+        const accepts = selectModelAccepts(useConnectionStore.getState())
+        wireContent = await buildWireContent(trimmed, attachments, { image: accepts.image, pdf: accepts.pdf })
+        if (!isCurrent() || useChatStore.getState().activeSessionId !== sessionId) {
+          finish()
+          return true
+        }
+      } catch {
+        if (!isCurrent()) return true
+        finish()
+        return false
+      }
+      const ownsSession = () => isCurrent() && useChatStore.getState().activeSessionId === sessionId
 
       // 2. Optimistic user bubble
       const userMsg: UserMessage = {
@@ -115,11 +127,12 @@ export function useChat() {
       startAssistantBubble()
 
       // 4. Start the SSE stream — the host loop may span several steps
-      const ctrl = streamChat(
+      streamChat(
         sessionId,
         wireContent,
         {
           onMessageStarted: () => {
+            if (!ownsSession()) return
             const id = currentAssistantIdRef.current
             const msg = id
               ? useChatStore.getState().messages.find((m) => m.id === id)
@@ -132,16 +145,19 @@ export function useChat() {
             if (!reusable) startAssistantBubble()
           },
           onDelta: ({ delta }) => {
+            if (!ownsSession()) return
             const id = currentAssistantIdRef.current
             if (id) appendDelta(id, delta)
           },
           onToolStarted: ({ tool_name, preview }: { tool_name: string; preview?: string }) => {
+            if (!ownsSession()) return
             if (tool_name === "_thinking" || tool_name === "reasoning" || tool_name === "thinking") {
               return
             }
             startToolProgress(tool_name, preview)
           },
           onToolProgress: ({ tool_name, delta }: { tool_name: string; delta: string }) => {
+            if (!ownsSession()) return
             if (tool_name === "_thinking" || tool_name === "reasoning" || tool_name === "thinking") {
               const id = currentAssistantIdRef.current
               if (id) appendReasoning(id, delta)
@@ -149,13 +165,17 @@ export function useChat() {
             }
             updateToolProgress(tool_name, delta)
           },
-          onToolCompleted: ({ tool_name, preview }: { tool_name: string; preview?: string | null }) => {
+          onToolCompleted: ({ tool_name, preview, call_id }) => {
+            if (!ownsSession()) return
+            const state = useChatStore.getState()
+            if (call_id && state.pendingApproval?.callId === call_id) state.setPendingApproval(null)
             if (tool_name === "_thinking" || tool_name === "reasoning" || tool_name === "thinking") {
               return
             }
             completeToolProgress(tool_name, preview)
           },
           onToolApprovalRequested: ({ call_id, tool_name, args, document_name }) => {
+            if (!ownsSession()) return
             useChatStore.getState().setPendingApproval({
               callId: call_id,
               toolName: tool_name,
@@ -164,6 +184,7 @@ export function useChat() {
             })
           },
           onAssistantCompleted: (payload) => {
+            if (!ownsSession()) return
             settleAssistantBubble(payload.content, payload.reasoning_content ?? undefined, payload.images)
             // Footer metrics: the LAST step's token footprint vs the model's
             // context window (opencode prompt-footer semantics).
@@ -176,6 +197,7 @@ export function useChat() {
             }
           },
           onRunCompleted: (payload) => {
+            if (!ownsSession()) return
             const runMessages = payload?.messages as AgentSessionMessage[] | undefined
             if (runMessages) {
               reconcileTurnMessages(runMessages)
@@ -187,14 +209,13 @@ export function useChat() {
               const current = useChatStore.getState().contextUsage
               if (current) setContextUsage(current.tokens, payload.context_window)
             }
-            clearToolProgress()
             persistSession()
-            abortCtrlRef.current = null
-            setLoading(false)
+            finish()
             logger.debug("useChat: run completed")
           },
           onError: ({ message }: SseError) => {
-            logger.error("useChat: stream error", { message })
+            if (!ownsSession()) return
+            logger.error("useChat: stream error")
             const errorLine = translate("system.chatErrorLine", { message })
             const id = currentAssistantIdRef.current
             const msg = id
@@ -208,26 +229,24 @@ export function useChat() {
               const errorId = startAssistantBubble()
               finalizeMessage(errorId, errorLine)
             }
-            clearToolProgress()
-            setLoading(false)
-            abortCtrlRef.current = null
+            finish()
           },
           onDone: () => {
+            if (!ownsSession()) return
             const stillLoading = useChatStore.getState().isLoading
             if (stillLoading) {
               settleAssistantBubble()
-              setLoading(false)
-              abortCtrlRef.current = null
+              finish()
               logger.warn("useChat: stream closed without run.completed or error event")
             }
           },
         },
+        { signal: controller.signal },
       )
 
-      abortCtrlRef.current = ctrl
+      return true
     },
     [
-      isLoading,
       ensureSession,
       addMessage,
       setLoading,
@@ -269,6 +288,7 @@ export function useChat() {
     isLoading,
     toolProgress,
     sendMessage,
+    sendError,
     stopGeneration,
     clearSession,
   }

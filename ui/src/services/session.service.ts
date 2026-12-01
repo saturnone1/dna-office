@@ -1,3 +1,4 @@
+import { translate } from "@/i18n"
 
 import { apiClient } from "@/lib/api/client"
 import { handleApiError } from "@/lib/api/errors"
@@ -64,6 +65,7 @@ export async function saveProviderSettings(patch: {
   imageBaseUrl?: string
   imageApiKey?: string
   imageProvider?: string
+  recoverInvalid?: boolean
 }, signal?: AbortSignal): Promise<ProviderSettings | null> {
   const { data, ok } = await apiClient<{ provider?: ProviderSettings }>(
     "/api/settings/provider",
@@ -74,6 +76,18 @@ export async function saveProviderSettings(patch: {
     return null
   }
   return data.provider
+}
+
+export async function checkProviderConnection() {
+  const { data, ok } = await apiClient<{ connected?: boolean; providerStatus?: number; error?: string }>(
+    "/api/settings/provider/check",
+    { method: "POST", timeout: 25_000 },
+  )
+  return {
+    connected: ok && data?.connected === true,
+    providerStatus: data?.providerStatus,
+    keyRequired: data?.error === "provider_key_required",
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,31 +112,6 @@ export async function checkHealth(): Promise<HealthResponse | null> {
     return null
   }
   return parsed.data
-}
-
-// ---------------------------------------------------------------------------
-// MCP detection
-// ---------------------------------------------------------------------------
-
-/**
- * Query `/v1/toolsets` to check if `excel-mcp` (`mcp_excel` / `mcp__excel_mcp__*`)
- * is registered and active on the connected agent backend.
- */
-export async function checkExcelMcpInstalled(): Promise<boolean> {
-  try {
-    const { data, ok } = await apiClient<{ data?: Array<{ name?: string; tools?: string[] }> }>("/v1/toolsets")
-    if (ok && data?.data && Array.isArray(data.data)) {
-      const hasExcel = data.data.some(
-        (ts) =>
-          ts.name?.toLowerCase().includes("excel") ||
-          ts.tools?.some((t) => t.toLowerCase().includes("excel"))
-      )
-      if (hasExcel) return true
-    }
-  } catch (error) {
-    logger.debug("checkExcelMcpInstalled: error querying toolsets", { error })
-  }
-  return false
 }
 
 // ---------------------------------------------------------------------------
@@ -166,13 +155,14 @@ export async function listSessions(options?: {
 export async function createSession(
   body?: CreateSessionBody,
 ): Promise<AgentSession | null> {
-  const { data, ok } = await apiClient<{ session: AgentSession }>(
+  const { data, ok, response } = await apiClient<{ session: AgentSession }>(
     "/api/sessions",
     { method: "POST", body: body ?? {} },
   )
 
   if (!ok) {
     handleApiError(data, {}, "createSession: request failed")
+    if (response.status === 503) throw new Error(translate("system.sessionStorageUnavailable"))
     return null
   }
 
@@ -216,24 +206,24 @@ export async function getSession(sessionId: string): Promise<AgentSession | null
 export async function getSessionMessages(
   sessionId: string,
 ): Promise<AgentSessionMessage[]> {
-  const { data, ok } = await apiClient<unknown>(
-    `/api/sessions/${sessionId}/messages`,
-  )
-
-  if (!ok) {
-    handleApiError(data, { sessionId }, "getSessionMessages: request failed")
-    return []
+  const history: AgentSessionMessage[] = []
+  let offset = 0
+  for (;;) {
+    const { data, ok } = await apiClient<unknown>(
+      "/api/sessions/" + sessionId + "/messages?offset=" + offset + "&limit=50",
+    )
+    if (!ok) {
+      handleApiError(data, { sessionId }, "getSessionMessages: request failed")
+      throw new Error("Could not load conversation history")
+    }
+    const parsed = sessionMessagesResponseSchema.safeParse(data)
+    if (!parsed.success) throw new Error("Could not load conversation history")
+    history.push(...parsed.data.data as AgentSessionMessage[])
+    const next = parsed.data.next_offset
+    if (next == null) return history
+    if (next <= offset) throw new Error("Invalid history page cursor")
+    offset = next
   }
-
-  const parsed = sessionMessagesResponseSchema.safeParse(data)
-  if (!parsed.success) {
-    logger.warn("getSessionMessages: unexpected response shape", {
-      issues: parsed.error.issues,
-    })
-    return []
-  }
-
-  return parsed.data.data as AgentSessionMessage[]
 }
 
 /**

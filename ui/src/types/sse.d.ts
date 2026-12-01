@@ -51,6 +51,7 @@ export interface SseToolProgress extends SseBasePayload {
 
 /** A tool call has finished. */
 export interface SseToolCompleted extends SseBasePayload {
+  call_id?: string | null
   message_id: string
   tool_name: string
   preview?: string

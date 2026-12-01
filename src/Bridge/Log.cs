@@ -27,6 +27,38 @@ namespace AgentOffice.Bridge
             Write("ERROR", message, ex);
         }
 
+        internal static string SettingsFailure(Exception error)
+        {
+            // Never include submitted settings or exception messages in diagnostics.
+            var line = DateTimeOffset.Now.ToString("o") + " [ERROR] Settings: " +
+                AgentOffice.Taskpane.SettingsStorage.FailureCode(error) + " (" +
+                error.GetType().Name + ", 0x" + error.HResult.ToString("X8") + ")" + Environment.NewLine;
+            if (TryWriteSettingsLog(LogFile, line)) return LogFile;
+            try
+            {
+                var fallback = Path.Combine(Path.GetTempPath(), "DnAOffice", "settings.log");
+                if (TryWriteSettingsLog(fallback, line)) return fallback;
+            }
+            catch (System.Security.SecurityException) { }
+            return null;
+        }
+
+        private static bool TryWriteSettingsLog(string path, string line)
+        {
+            try
+            {
+                lock (Sync)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.AppendAllText(path, line);
+                }
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+        }
+
         private static void Write(string level, string message, Exception ex)
         {
             try

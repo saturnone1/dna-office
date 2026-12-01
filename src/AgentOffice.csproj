@@ -148,6 +148,7 @@
     <!-- Microsoft.CSharp: required because embedded interop types (NOPIA) turn
          some COM object params (e.g. Application.Evaluate) into dynamic calls. -->
     <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Data" />
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
@@ -172,8 +173,10 @@
     <Compile Include="Bridge\DocumentTarget.cs" />
     <Compile Include="Bridge\ExcelSynchronizer.cs" />
     <Compile Include="Bridge\Protocol\Protocol.cs" />
+    <Compile Include="Bridge\Protocol\PictureSource.cs" />
     <Compile Include="Bridge\Actions\ActionRouter.cs" />
     <Compile Include="Bridge\Actions\CoreActions.cs" />
+    <Compile Include="Bridge\Actions\CoreActions.Editing.cs" />
     <Compile Include="Bridge\Actions\AnalysisActions.cs" />
     <Compile Include="Bridge\Actions\CaptureActions.cs" />
     <Compile Include="Bridge\Actions\ChartActions.cs" />
@@ -194,8 +197,10 @@
     <Compile Include="Agent\ImageGeneration.cs" />
     <Compile Include="AppContext.cs" />
     <Compile Include="Bridge\Word\WordActions.cs" />
+    <Compile Include="Bridge\Word\WordActions.Editing.cs" />
     <Compile Include="Bridge\Word\WordActionRouter.cs" />
     <Compile Include="Bridge\PowerPoint\PowerPointActions.cs" />
+    <Compile Include="Bridge\PowerPoint\PowerPointActions.Editing.cs" />
     <Compile Include="Bridge\PowerPoint\PowerPointActionRouter.cs" />
     <Compile Include="Bridge\ExportPath.cs" />
     <Compile Include="Agent\AgentRunner.cs" />

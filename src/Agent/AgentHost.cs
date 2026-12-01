@@ -58,14 +58,10 @@ namespace AgentOffice.Agent
                     return Result(200, HandleHealth());
                 if (method == "GET" && path == "/v1/toolsets")
                     return Result(200, HandleToolsets());
-                if (method == "GET" && path == "/api/settings/provider")
-                    return Result(200, HandleGetProvider());
-                if ((method == "PUT" || method == "POST") && path == "/api/settings/provider")
-                    return Result(200, HandleSaveProvider(body));
-                if (method == "GET" && path == "/api/settings/ui")
-                    return Result(200, HandleGetUi());
-                if ((method == "PUT" || method == "POST") && path == "/api/settings/ui")
-                    return Result(200, HandleSaveUi(body));
+                if (TryHandleLocalSettings(method, path, body, out var settings))
+                    return settings;
+                if (method == "POST" && path == "/api/settings/provider/check")
+                    return await CheckProviderAsync().ConfigureAwait(false);
                 if (method == "GET" && path == "/api/settings/provider/models")
                     return await HandleProviderModelsAsync().ConfigureAwait(false);
                 if (method == "GET" && path == "/api/sessions")
@@ -97,7 +93,7 @@ namespace AgentOffice.Agent
                         var session = _sessions.Get(sessionId);
                         return session == null
                             ? Result(404, ErrorJson("Session not found: " + sessionId, "not_found"))
-                            : Result(200, HandleGetMessages(session));
+                            : Result(200, HandleGetMessages(session, query));
                     }
                 }
 
@@ -106,11 +102,20 @@ namespace AgentOffice.Agent
 
                 return Result(404, ErrorJson("Not found: " + method + " " + path, "not_found"));
             }
+            catch (AgentOffice.Agent.Storage.SqliteException ex)
+            {
+                Bridge.Log.Error("Conversation storage operation failed.", ex);
+                return Result(503, ErrorJson("Conversation storage is temporarily unavailable. Try again shortly.", "storage_unavailable"));
+            }
+            catch (Bridge.BridgeException ex) when (ex.Code == "run_active" || ex.Code == "not_found" || ex.Code == "storage_unavailable")
+            {
+                return Result(ex.Code == "run_active" ? 409 : ex.Code == "storage_unavailable" ? 503 : 404, ErrorJson(ex.Message, ex.Code));
+            }
             catch (Exception ex)
             {
                 Bridge.Log.Error("AgentHost failed for " + method + " " + path, ex);
                 if (path.StartsWith("/api/settings/", StringComparison.Ordinal))
-                    return Result(500, ErrorJson("Settings could not be saved or read. Check the local host log for details.", Taskpane.SettingsStorage.FailureCode(ex)));
+                    return Result(500, ErrorJson("The settings request failed.", Taskpane.SettingsStorage.FailureCode(ex)));
                 return Result(500, ErrorJson("Agent error: " + ex.Message, "internal"));
             }
         }
@@ -118,6 +123,41 @@ namespace AgentOffice.Agent
         private static KeyValuePair<int, string> Result(int status, string json)
         {
             return new KeyValuePair<int, string>(status, json);
+        }
+
+        internal static bool TryHandleLocalSettings(string method, string pathAndQuery, string body,
+            out KeyValuePair<int, string> response)
+        {
+            SplitPath(pathAndQuery, out var path, out _);
+            response = default;
+            if (path != "/api/settings/provider" && path != "/api/settings/ui") return false;
+            try
+            {
+                if (method == "GET")
+                    response = Result(200, path.EndsWith("/provider") ? HandleGetProvider() : HandleGetUi());
+                else if (method == "PUT" || method == "POST")
+                {
+                    var patch = ParseSettingsPatch(body);
+                    response = patch == null
+                        ? Result(400, ErrorJson("Expected a JSON settings object.", "settings_request_invalid"))
+                        : Result(200, path.EndsWith("/provider") ? HandleSaveProvider(patch) : HandleSaveUi(patch));
+                }
+                else response = Result(405, ErrorJson("Unsupported settings method.", "invalid_request"));
+            }
+            catch (Exception ex)
+            {
+                Bridge.Log.SettingsFailure(ex);
+                response = Result(500, ErrorJson("The local settings operation failed.", Taskpane.SettingsStorage.FailureCode(ex)));
+            }
+            return true;
+        }
+
+        private static Dictionary<string, object> ParseSettingsPatch(string body)
+        {
+            if (string.IsNullOrWhiteSpace(body) || body.TrimStart()[0] != '{') return null;
+            try { return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body); }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
         }
 
         // ==================================================================
@@ -168,14 +208,26 @@ namespace AgentOffice.Agent
         {
             var runId = "run_" + Guid.NewGuid().ToString("N");
             var emitter = new SseEmitter(session.Id, runId);
-            lock (session.Sync)
+            ct.ThrowIfCancellationRequested();
+            using (var lease = _sessions.BeginRun(session))
+            try
             {
-                if (session.RunActive) throw new InvalidOperationException("A run is already active on this session.");
-                session.RunActive = true;
+                using (ProviderSettings.BeginRequest())
+                {
+                    await ExecuteChatTurn(session, bodyJson, write, ct, emitter).ConfigureAwait(false);
+                }
             }
+            finally
+            {
+                lock (session.Sync) { session.RunActive = false; }
+                emitter.Emit(write, "done", new Dictionary<string, object>());
+            }
+        }
 
-            var runner = new AgentRunner(
-                session, _llm, emitter, write, ct,
+        private async Task ExecuteChatTurn(AgentSession session, string bodyJson,
+            Action<byte[]> write, CancellationToken ct, SseEmitter emitter)
+        {
+            var runner = new AgentRunner(session, _llm, emitter, write, ct,
                 (s, usage, cost) => _sessions.AddUsage(s, usage, cost));
             try
             {
@@ -226,11 +278,6 @@ namespace AgentOffice.Agent
                     ["message"] = message,
                 });
             }
-            finally
-            {
-                lock (session.Sync) { session.RunActive = false; }
-                emitter.Emit(write, "done", new Dictionary<string, object>());
-            }
         }
 
 /// <summary>Persist text that streamed but never settled into an assistant message (cancel/failure mid-step).</summary>
@@ -239,12 +286,16 @@ namespace AgentOffice.Agent
             var partial = runner.UnpersistedPartialText;
             if (string.IsNullOrEmpty(partial)) return;
 
-            AgentMessage message;
-            lock (session.Sync)
+            try
             {
-                message = session.AppendMessage("assistant", partial, reason);
+                AgentMessage message;
+                lock (session.Sync) { message = session.AppendMessage("assistant", partial, reason); }
+                runner.TrackUserMessage(message);
             }
-            runner.TrackUserMessage(message);
+            catch (Exception ex)
+            {
+                Bridge.Log.Error("Could not persist an interrupted chat response.", ex);
+            }
         }
 
         private void EmitRunCompleted(
@@ -255,8 +306,12 @@ namespace AgentOffice.Agent
             var messages = new ArrayList();
             foreach (var message in turnMessages)
             {
-                if (message != null)
-                    messages.Add(AgentSession.MessageToApiJson(session, message));
+                if (message == null) continue;
+                var metadata = AgentSession.MessageToApiJson(session, message);
+                // Live user attachments and assistant images are already in the
+                // view; the durable history endpoint serves their full data.
+                metadata.Remove("content_parts");
+                messages.Add(metadata);
             }
 
             emitter.Emit(write, "run.completed", new Dictionary<string, object>
@@ -394,32 +449,61 @@ namespace AgentOffice.Agent
             });
         }
 
-        private static string HandleSaveProvider(string body)
+        private static string HandleSaveProvider(Dictionary<string, object> parsed)
         {
-            var parsed = !string.IsNullOrWhiteSpace(body)
-                ? Json.Deserialize<Dictionary<string, object>>(body)
-                : new Dictionary<string, object>();
-
             ProviderSettings.Save(
-                GetStringOrNull(parsed, "apiKey"),
-                GetStringOrNull(parsed, "baseUrl"),
-                GetStringOrNull(parsed, "model"),
+                GetSettingsString(parsed, "apiKey"),
+                GetSettingsString(parsed, "baseUrl"),
+                GetSettingsString(parsed, "model"),
                 GetIntOrNull(parsed, "contextWindow"),
                 GetIntOrNull(parsed, "maxTokens"),
                 GetIntOrNull(parsed, "maxSteps"),
-                GetStringOrNull(parsed, "imageModel"),
-                GetStringOrNull(parsed, "imageBaseUrl"),
-                GetStringOrNull(parsed, "imageApiKey"),
-                GetStringOrNull(parsed, "imageProvider"),
-                GetBoolOrNull(parsed, "imageEnabled"));
+                GetSettingsString(parsed, "imageModel"),
+                GetSettingsString(parsed, "imageBaseUrl"),
+                GetSettingsString(parsed, "imageApiKey"),
+                GetSettingsString(parsed, "imageProvider"),
+                GetBoolOrNull(parsed, "imageEnabled"),
+                recoverInvalid: GetBoolOrNull(parsed, "recoverInvalid") == true);
 
-            Bridge.Log.Info("Provider settings updated (model: " +
-                (ProviderSettings.Model ?? "<none>") + ", baseUrl: " +
-                ProviderSettings.BaseUrl + ")");
-            // The new provider's pricing lives in its /models response —
-            // refresh the run path's cache so step costs compute correctly.
-            _ = ModelRegistry.RefreshProviderCacheAsync();
+            Bridge.Log.Info("Provider settings updated.");
             return HandleGetProvider();
+        }
+
+        // Use the same request path as a real chat, without sending any Office content.
+        internal static async Task<KeyValuePair<int, string>> CheckProviderAsync()
+        {
+            using (ProviderSettings.BeginRequest())
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                var model = ProviderSettings.Model;
+                if (string.IsNullOrWhiteSpace(model))
+                    return Result(400, ErrorJson("Enter a model ID.", "provider_model_required"));
+                if (!ProviderSettings.Configured)
+                    return Result(400, ErrorJson("Enter an API key.", "provider_key_required"));
+                try
+                {
+                    var messages = new List<Dictionary<string, object>>
+                    {
+                        new Dictionary<string, object> { ["role"] = "user", ["content"] = "Reply with OK." }
+                    };
+                    var result = await new LlmClient().StreamChatAsync(model, messages, null, timeout.Token,
+                        maxTokens: ProviderSettings.MaxTokens)
+                        .ConfigureAwait(false);
+                    if (result.Content.Length == 0 && result.Reasoning.Length == 0)
+                        return Result(502, ErrorJson("The provider returned no chat completion.", "provider_empty"));
+                    _ = ModelRegistry.RefreshProviderCacheAsync();
+                    return Result(200, "{\"connected\":true}");
+                }
+                catch (LlmException ex)
+                {
+                    Bridge.Log.Info("Provider check failed (HTTP " + ex.StatusCode + ").");
+                    return Result(502, Json.Serialize(new { error = "provider_check_failed", providerStatus = ex.StatusCode }));
+                }
+                catch (OperationCanceledException)
+                {
+                    return Result(408, ErrorJson("Provider check timed out.", "provider_timeout"));
+                }
+            }
         }
 
 /// <summary>GET /api/settings/ui — UI language and user-defined translation overrides.</summary>
@@ -438,17 +522,17 @@ namespace AgentOffice.Agent
         }
 
 /// <summary>PUT /api/settings/ui — persist the fields present in the body.</summary>
-        private static string HandleSaveUi(string body)
+        private static string HandleSaveUi(Dictionary<string, object> parsed)
         {
-            var parsed = !string.IsNullOrWhiteSpace(body)
-                ? Json.Deserialize<Dictionary<string, object>>(body)
-                : new Dictionary<string, object>();
-            var language = GetStringOrNull(parsed, "language");
-            if (language != null) Taskpane.HostSettings.SaveLanguage(language);
+            var language = GetSettingsString(parsed, "language");
             var confirmChanges = GetBoolOrNull(parsed, "confirmChanges");
-            if (confirmChanges.HasValue) Taskpane.HostSettings.SaveConfirmChanges(confirmChanges.Value);
+            if (language != null || confirmChanges.HasValue)
+                Taskpane.HostSettings.SaveMutate(root => Taskpane.HostSettings.ApplyPreferences(root, language, confirmChanges));
             return HandleGetUi();
         }
+
+        private static string GetSettingsString(Dictionary<string, object> patch, string key) =>
+            patch.TryGetValue(key, out var value) && value is string text ? text.Trim() : null;
 
 /// <summary>Resolve the session's pending tool approval; 409 when the call is no longer waiting.</summary>
         private static KeyValuePair<int, string> HandleApproval(AgentSession session, string body)
@@ -538,21 +622,37 @@ namespace AgentOffice.Agent
             });
         }
 
-        private static string HandleGetMessages(AgentSession session)
+        private static string HandleGetMessages(AgentSession session, string query)
         {
-            var data = new ArrayList();
+            ParsePaging(query, out var limit, out var offset);
+            const int budget = 28 * 1024 * 1024;
+            var data = new List<string>();
+            var chars = 0;
+            int next;
+            int total;
             lock (session.Sync)
             {
-                foreach (var message in session.Messages)
-                    data.Add(AgentSession.MessageToApiJson(session, message));
+                total = session.Messages.Count;
+                for (next = Math.Min(offset, total); next < total && data.Count < limit; next++)
+                {
+                    var item = AgentSession.MessageToApiJson(session, session.Messages[next]);
+                    string json;
+                    try { json = Json.Serialize(item); }
+                    catch (InvalidOperationException) { json = null; }
+                    if (json == null || json.Length > budget)
+                    {
+                        item.Remove("content_parts");
+                        item["content"] = "[A legacy message is too large to display in the history panel.]";
+                        json = Json.Serialize(item);
+                    }
+                    if (chars + json.Length + 1 > budget && data.Count > 0) break;
+                    data.Add(json);
+                    chars += json.Length + 1;
+                }
             }
-
-            return Json.Serialize(new Dictionary<string, object>
-            {
-                ["object"] = "list",
-                ["session_id"] = session.Id,
-                ["data"] = data,
-            });
+            return "{\"object\":\"list\",\"session_id\":" + Json.Serialize(session.Id) +
+                ",\"data\":[" + string.Join(",", data) + "],\"next_offset\":" +
+                (next < total ? next.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null") + "}";
         }
 
         // ==================================================================
